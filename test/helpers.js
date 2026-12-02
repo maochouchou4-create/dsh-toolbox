@@ -3,8 +3,8 @@
  *
  * 收口理由分三层，每层都对着一种「两边各自都对、于是没人发现」的分家：
  *
- * ①条目正文模板（frontmatter 两键加正文）此前多个测试文件各写一份逐字相同的它（写侧退役后
- *   现消费方＝memory-core／memory-check-script）。frontmatter 是契约且在收紧（恰好两键），模板一分
+ * ①条目正文模板（frontmatter 三键加正文）此前多个测试文件各写一份逐字相同的它（写侧退役后
+ *   现消费方＝memory-core／memory-check-script）。frontmatter 是契约且在收紧（恰好三键），模板一分
  *   家就有某个文件里的夹具按旧形态造条目——症状不是那条用例红，而是它造的条目压根进不了索引，
  *   于是「这条用例到底在验什么」变得不可读。
  *
@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const entry = (title, description, body = '正文') => `---\ntitle: ${title}\ndescription: ${description}\n---\n\n${body}\n`
+export const entry = (title, description, body = '正文', type = 'project') => `---\ntitle: ${title}\ndescription: ${description}\ntype: ${type}\n---\n\n${body}\n`
 
 /* ---------- 路径常量（此前六个文件各拼一遍 join(dirname(import.meta.url), '..', …)） ---------- */
 
@@ -133,4 +133,3 @@ export const memoryTree = (base, name, machineId) => {
 	mkdirSync(machineDir, { recursive: true })
 	return { root, store, machineDir }
 }
-

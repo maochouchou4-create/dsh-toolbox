@@ -20,10 +20,10 @@ import assert from 'node:assert/strict'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { BLOCK_CHAR_BUDGET, INDEX_CHAR_BUDGET, INDEX_LINE_BUDGET, INDEX_LINE_CHAR_BUDGET, RUNAWAY_CEILING, SHARED_SEGMENT, resolveScopeDir } from '../lib/memory/core.js'
+import { BLOCK_CHAR_BUDGET, INDEX_CHAR_BUDGET, INDEX_LINE_BUDGET, INDEX_LINE_CHAR_BUDGET, SHARED_SEGMENT, resolveScopeDir } from '../lib/memory/core.js'
 import { resolveRoot } from '../lib/memory-root.js'
 import { deriveIndexLine } from '../lib/memory/frontmatter.js'
-import { CHECKS, SECTION_CHARS_RED, SECTION_LEAD_TITLE, collectSite, readOptions, renderReport } from '../scripts/checks.mjs'
+import { CHECKS, ENTRY_CHARS_RED, collectSite, readOptions, renderReport } from '../scripts/checks.mjs'
 import { composeMemory } from '../lib/memory/assemble.js'
 import { SCRIPTS_DIR, tempRoot } from './helpers.js'
 
@@ -52,7 +52,7 @@ const segmentDir = (memoryRoot, segment) => resolveScopeDir(resolveRoot(memoryRo
 
 /**
  * 在临时根里铺一段条目（shared 铺 store 顶层共享段，其余铺 machines/<机器id>/）。
- * lines 走派生行再拆回两键，而不是直接写 frontmatter 文本：这样行预算与块定档的换算用的是
+ * lines 走派生行再拆回三键，而不是直接写 frontmatter 文本：这样行预算与块定档的换算用的是
  * 注入侧同一份派生逻辑，测试里不会躺着第二份格式认知。
  */
 function seedSegment(memoryRoot, segment, lines) {
@@ -61,7 +61,7 @@ function seedSegment(memoryRoot, segment, lines) {
 	lines.forEach((line, index) => {
 		const file = `topic-${index}.md`
 		const [, title, , description] = /^- \[(.+)\]\((.+)\) — (.*)$/.exec(line)
-		writeFileSync(join(dir, file), `---\ntitle: ${title}\ndescription: ${description}\n---\n\n正文。\n`, 'utf8')
+		writeFileSync(join(dir, file), `---\ntitle: ${title}\ndescription: ${description}\ntype: project\n---\n\n正文。\n`, 'utf8')
 	})
 	return dir
 }
@@ -161,17 +161,41 @@ test('段内索引行数超预算：只由那一项判红（要造够多少条�
 	assert.ok(stdout.includes(`索引 ${INDEX_LINE_BUDGET + 1} 行超 ${INDEX_LINE_BUDGET} 行预算`), stdout)
 })
 
-test('条目 frontmatter 不合规：只由那一项判红（第三键是最贴近真语料的形态）', () => {
+test('条目 frontmatter 不合规：只由那一项判红（第四键是最贴近真语料的形态）', () => {
 	const root = join(base, 'bad-frontmatter')
 	mkdirSync(root, { recursive: true })
 	seedSegment(root, SHARED_SEGMENT, [])
-	seedRaw(root, 'home', 'ok.md', `---\ntitle: 正常条目\ndescription: 触发词\n---\n\n正文。\n`)
-	// 第三键：两键契约之外的键没有消费者，历史上正是 name:/metadata: 那样的死字段
+	seedRaw(root, 'home', 'ok.md', `---\ntitle: 正常条目\ndescription: 触发词\ntype: project\n---\n\n正文。\n`)
+	// 第四键：三键契约之外的键没有消费者，历史上正是 name:/metadata: 那样的死字段
 	seedRaw(root, 'home', 'dead-key.md', `---\ntitle: 带死字段的条目\ndescription: 触发词\nname: dead-key\n---\n\n正文。\n`)
 	const { code, stdout } = runScript([root, 'home'])
 	assert.equal(code, 1, `不合规 frontmatter 须以 1 退出：\n${stdout}`)
 	assert.ok(violationIds(stdout).includes('entry-frontmatter'), `须报 entry-frontmatter：\n${stdout}`)
 	assert.ok(stdout.includes('dead-key.md'), stdout)
+})
+
+test('type 不在四类：只由 entry-frontmatter 判红（值域契约外的值没有消费者）', () => {
+	const root = join(base, 'bad-type-value')
+	mkdirSync(root, { recursive: true })
+	seedSegment(root, SHARED_SEGMENT, [])
+	seedRaw(root, 'home', 'bad-type.md', '---\ntitle: 坏 type 的条目\ndescription: 触发词\ntype: note\n---\n\n正文。\n')
+	const { code, stdout } = runScript([root, 'home'])
+	assert.equal(code, 1, `坏 type 须以 1 退出：\n${stdout}`)
+	// frontmatter 判不了 → title 也判不了，segment-title-coverage 会随行报一条覆盖缺口；摘掉它再比对
+	assert.deepEqual(violationIds(stdout).filter((id) => id !== 'segment-title-coverage'), ['entry-frontmatter'], `只该由这一项判红：\n${stdout}`)
+	assert.ok(stdout.includes('bad-type.md'), stdout)
+})
+
+test('缺 type：只由 entry-frontmatter 判红（三键缺一不合规范形）', () => {
+	const root = join(base, 'missing-type')
+	mkdirSync(root, { recursive: true })
+	seedSegment(root, SHARED_SEGMENT, [])
+	seedRaw(root, 'home', 'no-type.md', '---\ntitle: 缺 type 的条目\ndescription: 触发词\n---\n\n正文。\n')
+	const { code, stdout } = runScript([root, 'home'])
+	assert.equal(code, 1, `缺 type 须以 1 退出：\n${stdout}`)
+	// 同上：title 判不了的覆盖缺口行随行报，摘掉再比对
+	assert.deepEqual(violationIds(stdout).filter((id) => id !== 'segment-title-coverage'), ['entry-frontmatter'], `只该由这一项判红：\n${stdout}`)
+	assert.ok(stdout.includes('no-type.md'), stdout)
 })
 
 test('条目读不动（同名目录占位）：只由那一项判红（读失败失去覆盖面，不许静默）', () => {
@@ -241,117 +265,63 @@ test('段内重名结论的覆盖面：title 判不了的条目一并说出来�
 	assert.ok(violationIds(stdout).includes('entry-frontmatter'), stdout)
 })
 
-test('条目内 ## 节重名：只由那一项判红（标题是条目内唯一的节锚，重名即指不出是哪一节）', () => {
-	const root = join(base, 'section-dup')
-	mkdirSync(root, { recursive: true })
-	// 共享段铺一条合规条目：本用例只该由节重名那项判红，别项不得混进来
-	seedSegment(root, SHARED_SEGMENT, [])
-	seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-	// 重名节条目（整篇读才看得到）＋不同名的多节条目（不得误伤）＋无节条目（存量常态不报）
-	seedRaw(root, 'home', 'dup.md', '---\ntitle: 重名节条目\ndescription: 触发词\n---\n\n## 状态\n\n第一处\n\n## 备注\n\n夹层\n\n## 状态\n\n第二处\n')
-	seedRaw(root, 'home', 'multi.md', '---\ntitle: 多节条目\ndescription: 触发词\n---\n\n## 甲\n\n一\n\n## 乙\n\n二\n')
-	seedRaw(root, 'home', 'flat.md', '---\ntitle: 无节条目\ndescription: 触发词\n---\n\n没有节结构的正文\n')
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `节重名须以 1 退出：\n${stdout}`)
-	assert.deepEqual(violationIds(stdout), ['entry-section-dup'], `只该由这一项判红：\n${stdout}`)
-	assert.ok(stdout.includes('dup.md') && stdout.includes('状态'), `病灶须点名条目与重名的节：\n${stdout}`)
-	assert.ok(!stdout.includes('flat.md'), `无节条目不报（存量常态，全量有节是语料迁移趟的判据）：\n${stdout}`)
-	assert.ok(!stdout.includes('multi.md'), `不同名的多节条目不报：\n${stdout}`)
-	// 认领在案：新 kind 若没人认领会落进 issue-unclaimed 兜底——这里钉的是它被正主认领了
-	const check = CHECKS.find((item) => item.id === 'entry-section-dup')
-	assert.ok(check, '节重名检查项必须在检查项数组里')
-	assert.deepEqual(check.claims, ['entry-section-dup'], '新 issue kind 必须被显式认领（否则 check:memory 红在 issue-unclaimed）')
-})
-
-test('节字数超红线：只由那一项判红（行数不多但字多——量的是字，行数线挡不住把字挤进长行）', () => {
-	const root = join(base, 'section-chars')
+test('单文件红线超线：只由那一项判红（整文件量，frontmatter 一起算）', () => {
+	const root = join(base, 'entry-size')
 	mkdirSync(root, { recursive: true })
 	seedSegment(root, SHARED_SEGMENT, [])
 	seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-	// 对照一：59 行内容、每行约 51 字，合计刚过红线——行数不及旧的 60 行线，按字量才判红。
-	// 行数与每行字数由常量算：抬线时语料跟着长，钉的仍是「超了就判红」
-	const rows = 59
-	const wideRow = '字'.repeat(Math.ceil((SECTION_CHARS_RED + 1) / rows))
-	seedRaw(root, 'home', 'wide.md', `---\ntitle: 宽节条目\ndescription: 触发词\n---\n\n## 宽节\n${(wideRow + '\n').repeat(rows)}`)
+	// 字符数由常量推：正文比单文件红线还长就必超（frontmatter 只占几十字符）
+	seedRaw(root, 'home', 'huge.md', `---\ntitle: 失控条目\ndescription: 触发词\ntype: project\n---\n\n${'字'.repeat(ENTRY_CHARS_RED)}\n`)
 	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `节字数超红线须以 1 退出：\n${stdout}`)
-	assert.deepEqual(violationIds(stdout), ['entry-section-length'], `只该由这一项判红：\n${stdout}`)
-	assert.ok(stdout.includes('wide.md') && stdout.includes('宽节'), `病灶须点名条目与节：\n${stdout}`)
-	assert.ok(stdout.includes(`${wideRow.length * rows} 字超红线 ${SECTION_CHARS_RED}`), `报错句须给出实测字数与红线：\n${stdout}`)
+	assert.equal(code, 1, `超单文件红线须以 1 退出：\n${stdout}`)
+	assert.deepEqual(violationIds(stdout), ['entry-file-size'], `只该由体量那一项判红：\n${stdout}`)
+	assert.ok(stdout.includes('huge.md'), stdout)
 })
 
-test('节字数在红线内：行数再多也不判红（行数不再是判据，碎行不必为了过线去合并）', () => {
-	const root = join(base, 'section-chars-ok')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-	// 对照二：61 行内容、合计不到红线的一半——行数早过旧的 60 行线，按字量是绿的
-	const rows = 61
-	const narrowRow = '字'.repeat(Math.floor(SECTION_CHARS_RED / (rows * 2)))
-	seedRaw(root, 'home', 'tall.md', `---\ntitle: 碎行条目\ndescription: 触发词\n---\n\n## 碎行节\n${(narrowRow + '\n').repeat(rows)}`)
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 0, `字数在线内的节不因行数判红：\n${stdout}`)
-	assert.ok(stdout.includes('全部达标'), stdout)
-	assert.deepEqual(violationIds(stdout), [])
-})
-
-test('节字数的边界：恰好压线是绿的，多一个字就红（边界两侧都要有用例，判定写成 >= 或 > 都会翻红）', () => {
-	// 红线由常量算：60 行 × 每行 SECTION_CHARS_RED/60 字＝恰好红线；再多一行一个字＝红线＋1
-	const rows = 60
-	const row = '字'.repeat(SECTION_CHARS_RED / rows)
-	const seed = (label, extra) => {
+test('单文件红线的边界：恰好压线是绿的，多一个字就红（边界两侧都要有用例，判定写成 >= 或 > 都会翻红）', () => {
+	// 红线由常量算：整文件 text.length 恰等于 ENTRY_CHARS_RED；再多一个字＝红线＋1。
+	// 量的是字，行数不在判据里：碎行条目不必为了过线去合并
+	const front = '---\ntitle: 压线条目\ndescription: 触发词\ntype: project\n---\n\n'
+	const seed = (label, pad) => {
 		const root = join(base, label)
 		mkdirSync(root, { recursive: true })
 		seedSegment(root, SHARED_SEGMENT, [])
 		seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-		seedRaw(root, 'home', 'edge.md', `---\ntitle: 压线条目\ndescription: 触发词\n---\n\n## 压线节\n${(row + '\n').repeat(rows)}${extra}`)
+		seedRaw(root, 'home', 'edge.md', `${front}${'字'.repeat(ENTRY_CHARS_RED - front.length - 1 + pad)}\n`)
 		return root
 	}
-	const exact = runScript([seed('section-chars-exact', ''), 'home'])
-	assert.equal(exact.code, 0, `恰好 ${SECTION_CHARS_RED} 字须判绿：\n${exact.stdout}`)
+	const exact = runScript([seed('entry-size-exact', 0), 'home'])
+	assert.equal(exact.code, 0, `恰好 ${ENTRY_CHARS_RED} 字符须判绿：\n${exact.stdout}`)
 	assert.ok(exact.stdout.includes('全部达标'), exact.stdout)
-	const over = runScript([seed('section-chars-over-1', '字\n'), 'home'])
-	assert.equal(over.code, 1, `红线＋1 字须判红：\n${over.stdout}`)
-	assert.ok(over.stdout.includes(`${SECTION_CHARS_RED + 1} 字超红线 ${SECTION_CHARS_RED}`), `报错句须给出实测字数：\n${over.stdout}`)
+	const over = runScript([seed('entry-size-over-1', 1), 'home'])
+	assert.equal(over.code, 1, `红线＋1 字符须判红：\n${over.stdout}`)
+	assert.deepEqual(violationIds(over.stdout), ['entry-file-size'], `只该由体量那一项判红：\n${over.stdout}`)
 })
 
-test('围栏代码块里的 `## ` 行不立节：不报重名，字数算在它所在的真节上', () => {
-	const root = join(base, 'section-fence')
+test('单文件红线的报错句：给出实测字数与红线（读者拿它对账，不是只说「超了」）', () => {
+	const front = '---\ntitle: 压线条目\ndescription: 触发词\ntype: project\n---\n\n'
+	const root = join(base, 'entry-size-message')
 	mkdirSync(root, { recursive: true })
 	seedSegment(root, SHARED_SEGMENT, [])
 	seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-	// 栏内两行同名 `## 示例`：若被当成节，这里会报节重名
-	seedRaw(root, 'home', 'fenced.md', '---\ntitle: 带示例的条目\ndescription: 触发词\n---\n\n## 真节\n\n```md\n## 示例\n正文\n\n## 示例\n```\n\n## 另一节\n\n正文\n')
-	// 栏内的 `## 假节` 后面塞超线的内容：这些字属于「真节」，红清单点名的是真节
-	const rows = 60
-	const row = '字'.repeat(Math.ceil((SECTION_CHARS_RED + 1) / rows))
-	seedRaw(root, 'home', 'wide.md', `---\ntitle: 宽节带示例\ndescription: 触发词\n---\n\n## 真节\n\n\`\`\`md\n## 假节\n${(row + '\n').repeat(rows)}\`\`\`\n`)
+	seedRaw(root, 'home', 'edge.md', `${front}${'字'.repeat(ENTRY_CHARS_RED - front.length)}\n`)
 	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `宽节须判红：\n${stdout}`)
-	assert.ok(stdout.includes('wide.md') && stdout.includes('真节'), `字数算在真节上：\n${stdout}`)
-	assert.ok(!stdout.includes('假节'), `栏内的行不是节：\n${stdout}`)
-	assert.ok(!stdout.includes('fenced.md'), `栏内同名行不报重名：\n${stdout}`)
-	assert.deepEqual(violationIds(stdout), ['entry-section-length'], `只该由节字数那一项判红：\n${stdout}`)
+	assert.equal(code, 1, `红线＋1 字符须判红：\n${stdout}`)
+	assert.ok(stdout.includes(`${ENTRY_CHARS_RED + 1} 字符超单文件红线 ${ENTRY_CHARS_RED}`), `报错句须给出实测字数与红线：\n${stdout}`)
 })
 
-test('节字数的计入口径：行尾空白不计，frontmatter 没闭合按全文量', () => {
-	const root = join(base, 'section-counting')
+test('单文件的计入口径：frontmatter 没闭合按全文量（未闭合本身由 frontmatter 那项报）', () => {
+	const root = join(base, 'entry-size-counting')
 	mkdirSync(root, { recursive: true })
 	seedSegment(root, SHARED_SEGMENT, [])
 	seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-	// 卷首 60 行、每行 50 个空格再垫 1 个字：按去行尾空白的口径卷首只有 1 个字；按原始字符量是红线＋1
-	seedRaw(root, 'home', 'blank-lead.md', `---\ntitle: 空白卷首\ndescription: 触发词\n---\n${`${' '.repeat(50)}\n`.repeat(60)}字\n\n## 真节\n\n正文\n`)
-	// 节内 60 行、每行 40 个字补 70 个尾随空格：计入口径 2,400 字；原始字符量 6,600
-	seedRaw(root, 'home', 'padded.md', `---\ntitle: 尾随空白\ndescription: 触发词\n---\n\n## 带空格的节\n\n${`${'字'.repeat(40)}${' '.repeat(70)}\n`.repeat(60)}`)
-	// frontmatter 没闭合：没有可剥的围栏，全文按正文量，字数落在卷首节上
-	seedRaw(root, 'home', 'unclosed.md', `---\ntitle: 没闭合\ndescription: 触发词\n${'字'.repeat(SECTION_CHARS_RED + 100)}\n`)
+	// 没闭合围栏：没有可剥的围栏，整文件（含没闭合的 frontmatter 行）按 text.length 量
+	seedRaw(root, 'home', 'unclosed.md', `---\ntitle: 没闭合\ndescription: 触发词\n${'字'.repeat(ENTRY_CHARS_RED)}\n`)
 	const { code, stdout } = runScript([root, 'home'])
 	assert.equal(code, 1, `没闭合的那条须判红：\n${stdout}`)
-	assert.ok(stdout.includes('unclosed.md') && stdout.includes(SECTION_LEAD_TITLE), `没闭合的条目按卷首节点名：\n${stdout}`)
+	assert.ok(stdout.includes('unclosed.md'), stdout)
 	assert.ok(violationIds(stdout).includes('entry-frontmatter'), `没闭合本身由 frontmatter 那项报：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('entry-section-length'), `全文的字数由节字数那项报：\n${stdout}`)
-	assert.ok(!stdout.includes('blank-lead.md'), `卷首的空白行不立卷首节：\n${stdout}`)
-	assert.ok(!stdout.includes('padded.md'), `行尾空白不计入字数：\n${stdout}`)
+	assert.ok(violationIds(stdout).includes('entry-file-size'), `全文含 frontmatter 计入单文件字符数：\n${stdout}`)
 })
 
 test('wikilink 死链：只由那一项判红，活链不牵进来（stem 集跨段共享，跨段活链也不误伤）', () => {
@@ -362,7 +332,7 @@ test('wikilink 死链：只由那一项判红，活链不牵进来（stem 集跨
 	seedSegment(root, SHARED_SEGMENT, [deriveIndexLine({ title: '共享条目', description: '触发词', file: 'topic-0.md' })])
 	// 本机段陪衬条目与链接条目各一题：链接条目不得与陪衬条目撞 title（那是另一项的事）
 	seedSegment(root, 'home', [deriveIndexLine({ title: '陪衬条目', description: '触发词', file: 'topic-0.md' })])
-	seedRaw(root, 'home', 'link.md', '---\ntitle: 链接条目\ndescription: 触发词\n---\n\n见 [[topic-0]]，另见 [[ghost]]（全库没有这个名字）。\n')
+	seedRaw(root, 'home', 'link.md', '---\ntitle: 链接条目\ndescription: 触发词\ntype: project\n---\n\n见 [[topic-0]]，另见 [[ghost]]（全库没有这个名字）。\n')
 	const { code, stdout } = runScript([root, 'home'])
 	assert.equal(code, 1, `死链须以 1 退出：\n${stdout}`)
 	assert.deepEqual(violationIds(stdout), ['entry-dead-link'], `只该由这一项判红：\n${stdout}`)
@@ -373,8 +343,8 @@ test('description 带日期戳：只由那一项判红（判据问 patterns 单�
 	const root = join(base, 'date-stamp')
 	mkdirSync(root, { recursive: true })
 	seedSegment(root, SHARED_SEGMENT, [])
-	seedRaw(root, 'home', 'ok.md', '---\ntitle: 正常条目\ndescription: 触发词\n---\n\n正文。\n')
-	seedRaw(root, 'home', 'stamped.md', '---\ntitle: 带日期的条目\ndescription: 触发词 2026-01-01 备忘\n---\n\n正文。\n')
+	seedRaw(root, 'home', 'ok.md', '---\ntitle: 正常条目\ndescription: 触发词\ntype: project\n---\n\n正文。\n')
+	seedRaw(root, 'home', 'stamped.md', '---\ntitle: 带日期的条目\ndescription: 触发词 2026-01-01 备忘\ntype: project\n---\n\n正文。\n')
 	const { code, stdout } = runScript([root, 'home'])
 	assert.equal(code, 1, `日期戳须以 1 退出：\n${stdout}`)
 	assert.deepEqual(violationIds(stdout), ['entry-date-stamp'], `只该由这一项判红：\n${stdout}`)
@@ -384,20 +354,17 @@ test('description 带日期戳：只由那一项判红（判据问 patterns 单�
 	assert.ok(!violationIds(stdout).includes('entry-index-line'), stdout)
 })
 
-test('单条字符数超体量红线：体量那一项判红（没有节的正文按「首个标题之前」那一节同时报节字数）', () => {
-	const root = join(base, 'runaway')
+test('超单文件红线：只由 entry-file-size 判红（别项不混进来）', () => {
+	const root = join(base, 'entry-size')
 	mkdirSync(root, { recursive: true })
 	seedSegment(root, SHARED_SEGMENT, [])
 	seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-	// 字符数由常量推：正文比体量红线还长就必超（frontmatter 只占几十字符）。正文是单行
-	// 长串、没有 ## 节——首个标题之前的正文也算一节，于是节字数红线与体量红线两项都报
-	seedRaw(root, 'home', 'huge.md', `---\ntitle: 失控条目\ndescription: 触发词\n---\n\n${'字'.repeat(RUNAWAY_CEILING)}\n`)
+	// 字符数由常量推：正文比单文件红线还长就必超（frontmatter 只占几十字符）
+	seedRaw(root, 'home', 'huge.md', `---\ntitle: 失控条目\ndescription: 触发词\ntype: project\n---\n\n${'字'.repeat(ENTRY_CHARS_RED)}\n`)
 	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `失控条目须以 1 退出：\n${stdout}`)
-	assert.deepEqual(violationIds(stdout), ['entry-section-length', 'entry-runaway'], `节字数与体量两项判红，别项不混进来：\n${stdout}`)
+	assert.equal(code, 1, `超单文件红线须以 1 退出：\n${stdout}`)
+	assert.deepEqual(violationIds(stdout), ['entry-file-size'], `只该由体量那一项判红：\n${stdout}`)
 	assert.ok(stdout.includes('huge.md'), stdout)
-	assert.ok(stdout.includes(SECTION_LEAD_TITLE), `没有节的正文以「首个标题之前」那一节报出来：\n${stdout}`)
-	assert.ok(stdout.includes(`超体量红线 ${RUNAWAY_CEILING}`), stdout)
 })
 
 test('没人认领的 issue kind：兜底项把它报出来，而不是让它随报告消失', () => {

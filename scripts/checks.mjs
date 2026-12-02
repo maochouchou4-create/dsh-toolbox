@@ -6,8 +6,8 @@
  * 静默变成 no-op，比误报红坏得多（误报红会被看见）。拆成「模块 + 薄壳」之后，两种
  * 入口只剩一种答案，也就没有守卫可写错。
  *
- * 检查面有两族：注入块预算（截不截、超不超线）与条目内容健康（frontmatter 契约、节
- * 组织、死链、日期戳、节字数红线）。memory 写侧工具退役后，后一族是从写侧 lint 收编
+ * 检查面有两族：注入块预算（截不截、超不超线）与条目内容健康（frontmatter 契约、
+ * 单文件体量、死链、日期戳）。memory 写侧工具退役后，后一族是从写侧 lint 收编
  * 过来的——全库体检只剩这一处，判据与文案都沿用同一批共享模块（patterns/segments/
  * frontmatter），不在脚本里另写一份。
  *
@@ -24,16 +24,15 @@ import {
 	INDEX_LINE_BUDGET,
 	INDEX_LINE_CHAR_BUDGET,
 	MACHINES_DIR,
-	RUNAWAY_CEILING,
 	SHARED_SEGMENT,
 	assertMachineId,
 	resolveScopeDir,
 } from '../lib/memory/core.js'
 import { DEFAULT_MEMORY_ROOT, describeError, resolveRoot } from '../lib/memory-root.js'
-import { findFenceEnd, frontmatterLines, FRONTMATTER_KEYS } from '../lib/memory/frontmatter.js'
+import { FRONTMATTER_KEYS } from '../lib/memory/frontmatter.js'
 import { RESERVED_STEMS, RETIRED_INDEX_NAME, isEntryName, isRetiredIndexFile } from '../lib/memory/naming.js'
 import { knownStems, listSegmentDirs } from '../lib/memory/segments.js'
-import { duplicateSectionHeadings, forEachWikilinkMatch, sectionDupNotice, sectionHeadings, styleWarnings } from '../lib/memory/patterns.js'
+import { forEachWikilinkMatch, styleWarnings } from '../lib/memory/patterns.js'
 import { isNonBlankString } from '../lib/value.js'
 
 /**
@@ -41,17 +40,12 @@ import { isNonBlankString } from '../lib/value.js'
  * 预算一族），故常量不进 core.js——「哪条线在运行期有牙齿」靠分居表达，混进同一处
  * 就要靠读注释分辨。
  *
- * - 节字数红线（SECTION_CHARS_RED）：单节正文字符数超线判红。量的对象是字不是行——行数线
- *   挡不住把字挤进长行。首个 ## 标题之前的正文也算一节：没有节的条目同样按字量。定档理由：
- *   节是按行段读的单位，一节超过一次行段读的量，就是「这一节回答的问题太大」；现存分布
- *   断档（多数节很短、少数长节远超），红线落在断档里。
- *
- * 确需抬线先重新实测分布，把新实测值与理由写进 commit message——这条线没有运行期
- * 消费方，注释里的数字最容易陈旧，实测值归 git 历史。
+ * 单文件红线（ENTRY_CHARS_RED）：量**整文件**（含 frontmatter）而不是节——一文件一问题后
+ * 条目里没有节。定档理由：存量每节均长的约三倍，装得下最长的坑、装不下两个问题；
+ * 注入侧不按它截，故不进 core.js。确需抬线先重新实测，把新实测值与理由写进
+ * commit message——这条线没有运行期消费方，注释里的数字最容易陈旧，实测值归 git 历史。
  */
-export const SECTION_CHARS_RED = 3000
-/** 首个 ## 标题之前那段正文在报告里的节名（它没有标题行，报错句里得有个指得出来的名字）。 */
-export const SECTION_LEAD_TITLE = '（首个 ## 标题之前）'
+export const ENTRY_CHARS_RED = 2000
 
 /**
  * 取参与否收在参数对象里：薄壳与单测从这里拿「给了什么」，不从 process.argv 现场解析。
@@ -92,7 +86,7 @@ export function collectSite({ memoryRoot, machine, rootGiven, machineGiven }) {
 	const record = (kind) => (issue, path, detail) => {
 		issues.push({ kind, issue, path, detail })
 	}
-	// 段清点只发生一次，两个消费方（头读扫描与节重名整篇读）共用同一份清单：脚本自己
+	// 段清点只发生一次，两个消费方（头读扫描与整篇读族）共用同一份清单：脚本自己
 	// 再列一遍目录，两次结果不一致时（中途增删条目）报告里的数字就互相对不上
 	const segmentDirs = listSegmentDirs(root)
 	const segments = segmentDirs.map(({ kind, dir }) => {
@@ -127,11 +121,10 @@ export function collectSite({ memoryRoot, machine, rootGiven, machineGiven }) {
 				),
 		}
 	})
-	// 正文族检查（节长、死链、体量红线、节重名）查的是整篇，头读那份窗口看不到——这一趟
+			// 正文族检查（死链、单文件体量）查的是整篇，头读那份窗口看不到——这一趟
 	// 自己整篇读。逐文件降级：读不动的
 	// 条目已由 entry-readable 认领 read-error，这里跳过不重复报。
-	// 重名判定与节长度量各问 patterns 的同一份节判定，不在脚本里自拼「什么算一节」；
-	// 死链判据问 segments 的全库 stem 集，头扫描的段清单就是它的段界
+			// 死链判据问 segments 的全库 stem 集，头扫描的段清单就是它的段界
 	// 收编自写侧 lint 的降级路径：全库 stem 集读不动时退保留名集＋报告记一行，不崩——
 	// 崩会把整份报告换成一条栈，降级只可能漏报死链，其余检查照跑
 	let stems
@@ -159,39 +152,11 @@ export function collectSite({ memoryRoot, machine, rootGiven, machineGiven }) {
 			} catch {
 				continue // 单文件读失败已在扫描期以 read-error 入账
 			}
-			const lines = frontmatterLines(text)
-			const fenceEnd = findFenceEnd(lines)
-			// 无闭合围栏的条目按「全文即正文」量：它已由 entry-frontmatter 判红，
-			// 字数量个大概即可，不为坏 frontmatter 另立分支
-			const bodyStart = fenceEnd === -1 ? 0 : fenceEnd + 1
-			// 以 \n 结尾的文件 split 出的最后一个空串不是一行，剥掉再计
-			const bodyEnd = lines.length - (lines[lines.length - 1] === '' ? 1 : 0)
-			// 一节的字数＝节内各行去行尾空白后的长度和（CRLF 与行末空格不是内容）；from/to 是
-			// 同一份行数组的下标，不另切数组
-			const charsBetween = (from, to) => {
-				let chars = 0
-				for (let index = from; index < to; index += 1) chars += lines[index].trimEnd().length
-				return chars
-			}
-			// 节界：首个 ## 标题之前的正文算第一节（没有节的条目由此同样按字量），其后每节自带
-			// 标题行起、止于下一节标题（末节止于正文尾）；节字数不含标题行。标题之前只有空行时
-			// 不立这一节
-			const headings = sectionHeadings(text)
-			const bounds = [...headings.map((heading) => heading.line), bodyEnd]
-			const sections = []
-			const leadChars = charsBetween(bodyStart, bounds[0])
-			if (leadChars > 0) sections.push({ title: SECTION_LEAD_TITLE, chars: leadChars })
-			headings.forEach((heading, index) => {
-				sections.push({ title: heading.title, chars: charsBetween(heading.line + 1, bounds[index + 1]) })
-			})
 			const deadLinks = []
 			forEachWikilinkMatch(text, (stem, line) => {
 				if (!stems.has(stem)) deadLinks.push({ stem, line })
 			})
-			entries.push({ kind, path, name, chars: text.length, sections, deadLinks })
-			for (const title of duplicateSectionHeadings(text)) {
-				issues.push({ kind, issue: 'entry-section-dup', path, detail: sectionDupNotice(title) })
-			}
+			entries.push({ kind, path, name, chars: text.length, deadLinks })
 		}
 	}
 	// 机器 id 不合规（与 config.machine 同值域）在这里就拦：它是路径的一段，放过去会让
@@ -296,7 +261,7 @@ export const CHECKS = [
 	},
 	{
 		id: 'entry-frontmatter',
-		label: '条目 frontmatter 契约合于两键规范形',
+		label: '条目 frontmatter 契约合于三键规范形（title＋description＋type）',
 		guard: `FRONTMATTER_KEYS=${FRONTMATTER_KEYS.join('＋')}`,
 		claims: ['entry-frontmatter'],
 		run: (site) =>
@@ -337,32 +302,13 @@ export const CHECKS = [
 		run: (site) => site.issues.filter((item) => item.issue === 'segment-title-coverage').map((item) => `${item.kind}：${item.detail}`),
 	},
 	{
-		id: 'entry-section-dup',
-		label: '条目内没有重名的 ## 节标题（节标题是条目里唯一的锚，重名即分不清指哪节）',
-		guard: '整篇读条目正文，同一 ## 标题（去空白后）出现 ≥2 即判红；只查重名不查无节——无节条目是存量常态',
-		claims: ['entry-section-dup'],
-		// detail 出自 patterns 的共享渲染点，这里补上「哪一段」定位
-		run: (site) => site.issues.filter((item) => item.issue === 'entry-section-dup').map((item) => `${item.kind}：${item.path} —— ${item.detail}`),
-	},
-	{
-		id: 'entry-section-length',
-		label: '单节字数在红线上（一节回答的问题太大＝该按问题拆节，而不是把字挤进长行）',
-		guard: `SECTION_CHARS_RED=${SECTION_CHARS_RED}（字符；节内各行去行尾空白后的长度和，不含标题行与 frontmatter；首个 ## 标题之前的正文算一节）`,
-		run: (site) =>
-			site.entries.flatMap((entry) =>
-				entry.sections
-					.filter((section) => section.chars > SECTION_CHARS_RED)
-					.map((section) => `${entry.kind}：${entry.path} 的节「${section.title}」${section.chars} 字超红线 ${SECTION_CHARS_RED}——先问这一节回答的问题是不是太大：是就按问题拆节（节标题写成会来查的人的话），不是就收敛（销账即删、活事实归位）`),
-			),
-	},
-	{
-		id: 'entry-runaway',
-		label: '单条字符数在体量红线内（超线＝该收敛或拆条的膨胀形态）',
-		guard: `RUNAWAY_CEILING=${RUNAWAY_CEILING}（字符，单源常量在 lib/memory/core.js）`,
+		id: 'entry-file-size',
+		label: '单文件字符数在红线内（超线＝两个问题挤一个文件，拆或删）',
+		guard: `ENTRY_CHARS_RED=${ENTRY_CHARS_RED}（字符，整文件含 frontmatter）`,
 		run: (site) =>
 			site.entries
-				.filter((entry) => entry.chars > RUNAWAY_CEILING)
-				.map((entry) => `${entry.kind}：条目 ${entry.name} ${entry.chars} 字符超体量红线 ${RUNAWAY_CEILING}——收敛正文或拆条`),
+				.filter((entry) => entry.chars > ENTRY_CHARS_RED)
+				.map((entry) => `${entry.kind}：条目 ${entry.name} ${entry.chars} 字符超单文件红线 ${ENTRY_CHARS_RED}——先问是不是两个问题：是就拆成两个文件，不是就删到线下`),
 	},
 	{
 		id: 'entry-dead-link',
@@ -471,7 +417,7 @@ export function renderReport(site) {
 		push('提示：未给机器 id，本次装配只有共享段（本机段与尾行均不含本机）')
 	}
 	push(
-		`预算：段内索引 ${INDEX_LINE_BUDGET} 行／${INDEX_CHAR_BUDGET} 字符（逐段），派生行 ${INDEX_LINE_CHAR_BUDGET} 字符，整块 ${BLOCK_CHAR_BUDGET} 字符；防膨胀线：单节红线 ${SECTION_CHARS_RED} 字`,
+		`预算：段内索引 ${INDEX_LINE_BUDGET} 行／${INDEX_CHAR_BUDGET} 字符（逐段），派生行 ${INDEX_LINE_CHAR_BUDGET} 字符，整块 ${BLOCK_CHAR_BUDGET} 字符；防膨胀线：单文件红线 ${ENTRY_CHARS_RED} 字`,
 	)
 	push()
 	if (site.block.length === 0) push('（记忆内容为空：记忆根未接线，或共享段与本机段都无条目——注入块为空，宿主滤除）')

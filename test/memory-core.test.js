@@ -169,6 +169,15 @@ test('composeMemory：空树返回空串（不注入）', () => {
 	assert.equal(composeMemory({ memoryRoot: join(base, 'empty-tree'), machine: 'home' }), '')
 })
 
+test('注入头句钉住两件事：撞钩子读整文件、涉及代码以代码为准', () => {
+	const { root, store } = memoryTree(base, 'compose-head-sentence')
+	writeFileSync(join(store, 'a-topic.md'), entry('共享条目', '触发词'), 'utf8')
+	const text = composeMemory({ memoryRoot: root })
+	// 头句是读侧唯一的常驻说明位：这两句改掉，读的人就退回「按节读」「凭记忆改代码」的旧习惯
+	assert.ok(text.includes('一文件只答一个问题'), '头句须说明撞钩子后整文件读')
+	assert.ok(text.includes('以代码为准'), '头句须说明条目与代码现状冲突时以代码为准')
+})
+
 test('composeMemory：两段齐备时单串含头＋共享段＋本机段，块序正确', () => {
 	const { root, store, machineDir } = fixture('compose-full')
 	writeFileSync(join(store, 'a-topic.md'), entry('共享条目', '触发词／召回词'), 'utf8')
@@ -510,29 +519,32 @@ test('applyIndexBudget：行数达标但超字符预算走字符截断', () => {
 	assert.equal(有游离代理对(r.text), false)
 })
 
-test('applyIndexBudget：4999 字符＋emoji 尾巴的语料按行回退（不产半个 emoji，也不产无标注半行）', () => {
-	const 行长 = 125
+test('applyIndexBudget：字符预算＋1 个 emoji 的语料按行回退（不产半个 emoji，也不产无标注半行）', () => {
+	// 行长与行数由预算推：行数恰好顶满行预算（字符分支先撞，不是行分支）、
+	// 总长＝字符预算＋2（emoji 两个码元）——语料恰超字符预算且不超行预算
+	const 行长 = 149
 	const 行 = '字'.repeat(行长)
-	const 末行 = '字'.repeat(4999 - 39 * (行长 + 1))
-	const text = `${Array.from({ length: 39 }, () => 行).join('\n')}\n${末行}😀`
-	assert.equal(text.length, 5001, '语料＝4999 字符＋一个 emoji，恰超字符预算且不超行预算')
+	const 满行 = INDEX_LINE_BUDGET - 1
+	const 末行 = '字'.repeat(INDEX_CHAR_BUDGET - 满行 * (行长 + 1))
+	const text = `${Array.from({ length: 满行 }, () => 行).join('\n')}\n${末行}😀`
+	assert.equal(text.length, INDEX_CHAR_BUDGET + 2, `语料＝${INDEX_CHAR_BUDGET} 字符＋一个 emoji，恰超字符预算且行数顶满行预算`)
 	const r = applyIndexBudget(text)
 	assert.equal(r.truncated, true)
 	assert.equal(r.origLines, INDEX_LINE_BUDGET, '行数未超预算，走的确实是字符分支')
 	const injected = 注入正文段(r.text)
-	assert.equal(injected, `${Array.from({ length: 39 }, () => 行).join('\n')}…`, '切点回退到预算内最后一个换行，末行整行不带进注入')
+	assert.equal(injected, `${Array.from({ length: 满行 }, () => 行).join('\n')}…`, '切点回退到预算内最后一个换行，末行整行不带进注入')
 	assert.equal(有游离代理对(r.text), false, '注入串里不许出现半个 emoji')
 })
 
 test('applyIndexBudget：单行就超字符预算时按预算切，高代理项摘掉而不是留半个 emoji', () => {
-	const text = `${'字'.repeat(4999)}😀`
+	const text = `${'字'.repeat(INDEX_CHAR_BUDGET)}😀`
 	const r = applyIndexBudget(text)
 	assert.equal(r.truncated, true)
 	// 无换行可回退的边界：不因「切不成整行」就丢掉整条索引（连标题都没了，而标题正是
 	// 召回入口），只把落在高代理项上的那个码元摘掉
-	assert.equal(注入正文段(r.text), `${'字'.repeat(4999)}…`)
+	assert.equal(注入正文段(r.text), `${'字'.repeat(INDEX_CHAR_BUDGET)}…`)
 	assert.equal(有游离代理对(r.text), false)
-	assert.ok(r.text.includes('仅注入前 4999 字符'), '标注报的是实际注入的原文长度（不含 …）')
+	assert.ok(r.text.includes(`仅注入前 ${INDEX_CHAR_BUDGET} 字符`), '标注报的是实际注入的原文长度（不含 …）')
 })
 
 test('applyIndexBudget：恰满行数＋尾换行不误报（生成器产物形态）', () => {
@@ -570,7 +582,7 @@ test('composeMemory：语料长大时四条基线仍然成立（上界／恒等�
 	const { root, store } = memoryTree(base, 'compose-baseline')
 	const 铺一层 = (从, 到) => {
 		for (let i = 从; i < 到; i += 1) {
-			writeFileSync(join(store, `n${String(i).padStart(3, '0')}.md`), entry(`条目${i}`, `触发词${'／'.repeat(i % 5)}${'x'.repeat(i % 23)}`), 'utf8')
+			writeFileSync(join(store, `n${String(i).padStart(3, '0')}.md`), entry(`条目${i}`, `触发词${'x'.repeat(i % 5)}`), 'utf8')
 		}
 	}
 	铺一层(0, 20)
@@ -579,7 +591,9 @@ test('composeMemory：语料长大时四条基线仍然成立（上界／恒等�
 	铺一层(20, 30)
 	const 三十条 = composeMemory({ memoryRoot: root })
 	assert.ok(三十条.length > 二十条.length, '单调：加条目只增不减，块长不许倒退（倒退即某条索引行被悄悄吞了）')
-	铺一层(30, 80)
+	// 铺到 220 条：行预算 200 被撞（截断态）、派生行都短，块长仍在整块定档内——
+	// 字符预算与行预算同撞会让前缀性失效（字符截断的末行是残行），这里只打行那一枪
+	铺一层(30, 220)
 	const 八十条 = composeMemory({ memoryRoot: root })
 	assert.ok(八十条.length <= BLOCK_CHAR_BUDGET, `上界：块不超过整块定档（实得 ${八十条.length}）`)
 
@@ -616,10 +630,10 @@ test('applyIndexBudget：没超限时 keptLines/keptChars 就是原文（承重�
 
 test('composeMemory：字符预算那一重也报得出来（行数没撞、字符撞了 → 块尾那行说字符，不说行）', () => {
 	const { root, store } = memoryTree(base, 'compose-cut-chars')
-	// 35 条、每条 description 200 字符：派生行各自被单行预算压到上限，35 行在行预算内，
-	// 而总字符越过字符预算 → 撞的是字符那一重。行预算那一重由上一条用例打，这里不打同一枪
-	const 描述 = '描'.repeat(200)
-	for (let i = 0; i < 35; i += 1) {
+	// 180 条、每条 description 150 字符：180 行在行预算内，而总字符越过字符预算 →
+	// 撞的是字符那一重。行预算那一重由上一条用例打，这里不打同一枪
+	const 描述 = '描'.repeat(150)
+	for (let i = 0; i < 180; i += 1) {
 		writeFileSync(join(store, `c${String(i).padStart(3, '0')}.md`), entry(`条目${i}`, 描述), 'utf8')
 	}
 	const text = composeMemory({ memoryRoot: root })
@@ -631,19 +645,19 @@ test('composeMemory：字符预算那一重也报得出来（行数没撞、字�
 
 test('composeMemory：同一段行、字符两重都撞 → 块尾同一段名下两段都报（行在前、字符在后）', () => {
 	const { root, store } = memoryTree(base, 'compose-cut-both')
-	// 45 条、每条 description 180 字符：45 行越过行预算、总量 ~8K 越过字符预算——两重同撞。
-	// 常态增长区正落在这里（共享段现均长 ~130，长到 40 条即两重同撞），只报一重＝把切了几重说少
-	const 描述 = '述'.repeat(180)
-	for (let i = 0; i < 45; i += 1) {
+	// 210 条、每条 description 130 字符：210 行越过行预算、总量 ~3.2 万越过字符预算——两重同撞。
+	// 只报一重＝把切了几重说少
+	const 描述 = '述'.repeat(130)
+	for (let i = 0; i < 210; i += 1) {
 		writeFileSync(join(store, `b${String(i).padStart(3, '0')}.md`), entry(`双撞${i}`, 描述), 'utf8')
 	}
 	const text = composeMemory({ memoryRoot: root })
 	assert.match(
 		text,
-		/本次注入有 1 段索引超预算已截断：共享（跨机同步） \d+→40 行、\d+→\d+ 字符/u,
+		new RegExp(`本次注入有 1 段索引超预算已截断：共享（跨机同步） \\d+→${INDEX_LINE_BUDGET} 行、\\d+→\\d+ 字符`, 'u'),
 		'两重都切就两段都报：漏掉「行」那一重（cuts 只剩字符）或只取最后一重，这句都会少说一重',
 	)
-	assert.match(text, /仅注入前 40 行、\d+ 字符/u, '段内标注两重同报（keptLabel 同源）')
+	assert.match(text, new RegExp(`仅注入前 ${INDEX_LINE_BUDGET} 行、\\d+ 字符`, 'u'), '段内标注两重同报（keptLabel 同源）')
 })
 
 test('composeMemory：逐段截断真发生 → 块尾收一句总的（几段、切在哪一重）；没截断就不出现那行', () => {
@@ -655,7 +669,7 @@ test('composeMemory：逐段截断真发生 → 块尾收一句总的（几段�
 	const 两段都切 = composeMemory({ memoryRoot: root, machine: 'home' })
 	assert.match(
 		两段都切,
-		/（本次注入有 2 段索引超预算已截断：共享（跨机同步） \d+→40 行、本机（home） \d+→40 行——跑 node D:\\code\\repos\\dsh-toolbox\\scripts\\check-memory-index.mjs <记忆根> <机器id> 定位收敛）\s*$/u,
+		new RegExp(`（本次注入有 2 段索引超预算已截断：共享（跨机同步） \\d+→${INDEX_LINE_BUDGET} 行、本机（home） \\d+→${INDEX_LINE_BUDGET} 行——跑 node D:\\\\code\\\\repos\\\\dsh-toolbox\\\\scripts\\\\check-memory-index\\.mjs <记忆根> <机器id> 定位收敛）\\s*$`, 'u'),
 		'块尾那行是本块唯一的整体结论位：报段数、报段、报切在哪一重',
 	)
 
