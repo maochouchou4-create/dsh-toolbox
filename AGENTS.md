@@ -97,6 +97,3 @@ node D:\code\repos\dsh-toolbox\scripts\check-memory-index.mjs <记忆根> <机�
   相同」的提交自动 patch 升一位并进同一次提交（壳 `scripts/bump-version.mjs`／判定 `scripts/version.mjs`／
   单测 `test/bump-version.test.js`）；破坏性改动依上一条先 `npm run bump -- minor` 再提交，钩子见版本已变
   就不碰。**新克隆一次性启用：`git config core.hooksPath .githooks`**——没启用就是不跑，等于回到靠记性。
-- `.githooks/pre-push` 同一条启用（同一个 hooksPath）：push 前自动跑全量 `npm test`，
-  不绿不放行——完成标准第一条由它结构保证；绕过＝`git push --no-verify`（这次 push
-  的代码没被测试背书）。
