@@ -48,7 +48,7 @@ test/ scripts/          node:test 单测；checks.mjs 检查项数组＋check-me
 
 ## 改 memory 契约时
 
-契约散在三处，**改一处必须同改其余处**：注入装配面 `lib/memory/assemble.js`（注入块装配）与
+契约散在多处，**改一处必须同改其余处**：注入装配面 `lib/memory/assemble.js`（注入块装配）与
 `lib/memory/index.js`（注册与描述词）、判定与派生 `lib/memory/naming.js`（条目名与保留名判定）与
 `lib/memory/frontmatter.js`（frontmatter 契约与索引行派生）、跨仓的书写规范
 agent-data 的 `skills/memory-writing` 技能（写法细则的唯一家；AGENTS.md「记忆书写」节只留加载指针，

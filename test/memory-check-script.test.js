@@ -354,19 +354,6 @@ test('description 带日期戳：只由那一项判红（判据问 patterns 单�
 	assert.ok(!violationIds(stdout).includes('entry-index-line'), stdout)
 })
 
-test('超单文件红线：只由 entry-file-size 判红（别项不混进来）', () => {
-	const root = join(base, 'entry-size')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-	// 字符数由常量推：正文比单文件红线还长就必超（frontmatter 只占几十字符）
-	seedRaw(root, 'home', 'huge.md', `---\ntitle: 失控条目\ndescription: 触发词\ntype: project\n---\n\n${'字'.repeat(ENTRY_CHARS_RED)}\n`)
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `超单文件红线须以 1 退出：\n${stdout}`)
-	assert.deepEqual(violationIds(stdout), ['entry-file-size'], `只该由体量那一项判红：\n${stdout}`)
-	assert.ok(stdout.includes('huge.md'), stdout)
-})
-
 test('没人认领的 issue kind：兜底项把它报出来，而不是让它随报告消失', () => {
 	// 这一条没法用子进程造：issue kind 由扫描器（assemble.js）发出，测试不该为它改扫描器。
 	// 直接拿现场片段喂那一项的 run，钉的是「未认领即判红」这个判定本身

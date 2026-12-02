@@ -121,10 +121,10 @@ export function collectSite({ memoryRoot, machine, rootGiven, machineGiven }) {
 				),
 		}
 	})
-			// 正文族检查（死链、单文件体量）查的是整篇，头读那份窗口看不到——这一趟
+		// 正文族检查（死链、单文件体量）查的是整篇，头读那份窗口看不到——这一趟
 	// 自己整篇读。逐文件降级：读不动的
 	// 条目已由 entry-readable 认领 read-error，这里跳过不重复报。
-			// 死链判据问 segments 的全库 stem 集，头扫描的段清单就是它的段界
+		// 死链判据问 segments 的全库 stem 集，头扫描的段清单就是它的段界
 	// 收编自写侧 lint 的降级路径：全库 stem 集读不动时退保留名集＋报告记一行，不崩——
 	// 崩会把整份报告换成一条栈，降级只可能漏报死链，其余检查照跑
 	let stems
@@ -350,7 +350,7 @@ export const CHECKS = [
 			// 首跑不可区分；而离线自检跑在迁移之后，语境明确，缺席就是迁移没做）。
 			// 名字不合规那一格由上面的 bad-machine 认领：那时「目录缺席」是同义的第二种说法
 			if (site.machineGiven && site.machineValid && !site.machineDirExists) {
-				issues.push(`配了机器名 ${site.machine} 却没有私有目录 ${site.machineDir}——先做条目迁移（见 agent-data-sync.md 记忆仓直连节）`)
+				issues.push(`配了机器名 ${site.machine} 却没有私有目录 ${site.machineDir}——先做条目迁移（见 memory「两机接线与新机接入」（two-machine-wiring））`)
 			}
 			// 未给机器 id 而 machines/ 下有条目：本次装配只装共享段，本机段整段缺失，
 			// 照印「全部达标」就是空跑假绿

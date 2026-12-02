@@ -112,14 +112,14 @@ test('注入装配的读法封顶：frontmatter 超 64KB 才闭合的条目不�
 	const { root, store } = fixture('compose-head-cap')
 	writeFileSync(join(store, 'ok.md'), entry('正常条目', '触发词'), 'utf8')
 	// 围栏本体超过 FRONTMATTER_HEAD_MAX_BYTES 才闭合（填充塞在 description 值内——frontmatter
-	// 恰好两键的契约不破）：注入侧的头读（读到闭合为止、最多 64KB）会先触顶拿到截断文本；
+	// 恰好三键的契约不破）：注入侧的头读（读到闭合为止、最多 64KB）会先触顶拿到截断文本；
 	// 若有人把注入侧读法换成整篇读，这条会 parse 成功混进注入块，本用例翻红。
 	writeFileSync(join(store, 'huge.md'), `---\ntitle: 围栏超限\ndescription: ${'x'.repeat(FRONTMATTER_HEAD_MAX_BYTES + 4096)}\n---\n正文`, 'utf8')
 	const issues = []
 	const block = composeMemory({ memoryRoot: root, machine: 'home', onIssue: (issue, path) => issues.push([issue, path]) })
 	assert.ok(block.includes('- [正常条目]'), '正常条目照常进注入块')
 	assert.ok(!block.includes('- [围栏超限]'), '围栏超限条目不进注入块：头读封顶把它挡在外面（若注入侧读法被换成整篇读，这条会 parse 成功混进注入块，本断言翻红）')
-	assert.ok(issues.some(([issue, path]) => issue === 'entry-frontmatter' && path.endsWith('huge.md')), '触顶表现为截断文本 parse 不过（围栏未闭合）报 entry-frontmatter——注入块 40 行预算不该为一条畸形 frontmatter 买单')
+	assert.ok(issues.some(([issue, path]) => issue === 'entry-frontmatter' && path.endsWith('huge.md')), '触顶表现为截断文本 parse 不过（围栏未闭合）报 entry-frontmatter——索引预算不该为一条畸形 frontmatter 买单')
 })
 
 test('scanSegment：names 是 readdir 全量、entries 逐条过命名判据（非条目名进 names 不进 entries）', () => {
