@@ -348,6 +348,19 @@ test('composeMemory：条目缺 frontmatter → onIssue 报 entry-frontmatter、
 	assert.ok(!text.includes('bare.md') && !text.includes('extra.md'), '不合规条目不占索引行')
 })
 
+test('composeMemory：type 值域外的值判不合规 → entry-frontmatter、文案点出 type 值域', () => {
+	const { root, store } = fixture('compose-bad-type')
+	writeFileSync(join(store, 'good.md'), entry('好条目', '触发词'), 'utf8')
+	writeFileSync(join(store, 'typed.md'), entry('值域外', '触发词', '正文', 'note'), 'utf8')
+	const issues = []
+	const text = composeMemory({ memoryRoot: root, machine: 'home', onIssue: (kind, path, detail) => issues.push([kind, path, detail]) })
+	const [bad] = issues.filter(([kind, path]) => kind === 'entry-frontmatter' && path.endsWith('typed.md'))
+	assert.ok(bad, '值域外的 type 报 entry-frontmatter')
+	assert.match(bad[2], /type 须为/, '报错句要点出 type 的合法值域，写的人照着改得动')
+	assert.ok(text.includes('- [好条目](good.md) — 触发词'), '邻近好条目不受牵连')
+	assert.ok(!text.includes('typed.md'), '值域外条目不占索引行')
+})
+
 test('composeMemory：段内加一条条目，下一趟即见（每趟现读现算）', () => {
 	const { root, store } = fixture('compose-added')
 	writeFileSync(join(store, 'first.md'), entry('原有条目', '触发词'), 'utf8')

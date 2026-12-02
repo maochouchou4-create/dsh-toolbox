@@ -265,6 +265,20 @@ test('段内重名结论的覆盖面：title 判不了的条目一并说出来�
 	assert.ok(violationIds(stdout).includes('entry-frontmatter'), stdout)
 })
 
+test('type 值域外的值：只由 entry-frontmatter 判红，报错句点出 type 合法值域', () => {
+	const root = join(base, 'bad-type')
+	mkdirSync(root, { recursive: true })
+	seedSegment(root, SHARED_SEGMENT, [])
+	seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
+	// 自检走 readEntryHead → scanSegment 同一解析面（assemble.js parseFrontmatter）：
+	// 注入侧拒的值这里也必须拒，两处判据漂移这条先红
+	seedRaw(root, 'home', 'typed.md', '---\ntitle: 值域外\ndescription: 触发词\ntype: note\n---\n\n正文。\n')
+	const { code, stdout } = runScript([root, 'home'])
+	assert.equal(code, 1, `值域外的 type 须以 1 退出：\n${stdout}`)
+	assert.ok(violationIds(stdout).includes('entry-frontmatter'), stdout)
+	assert.ok(stdout.includes('type 须为'), `报错句须点出 type 合法值域：\n${stdout}`)
+})
+
 test('单文件红线超线：只由那一项判红（整文件量，frontmatter 一起算）', () => {
 	const root = join(base, 'entry-size')
 	mkdirSync(root, { recursive: true })
