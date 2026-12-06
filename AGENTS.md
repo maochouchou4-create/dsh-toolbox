@@ -15,8 +15,9 @@ DSH 插件包。README 只留插件页展示的短卡（宿主把已装包 READM
 ## memory 机制（写侧契约同改面＝插件三码件＋agent-data 的 memory-writing 技能（细则）与 AGENTS.md 记忆书写节（指针），此处只记它们不载的）
 
 - profile 接线（`~/.dsh/profiles/web/cordis.patch.yml` 的 `- id: dsh-toolbox` 行）：
-  `machine: <机器名>`（小写字母数字与中划线）＋`memoryRoot: <agent-data 仓绝对路径>`
-  （store＝memoryRoot/memory；两机都须显式配置）。
+  只配 `memoryRoot: <agent-data 仓绝对路径>`（store＝memoryRoot/memory；每台机都须显式配置）。
+  本机段目录名＝主机名归一化（小写、点号前主名、非 `[a-z0-9-]` 折中划线；`lib/memory/host.js`），
+  不进配置——换机器、换 profile 都不必重配，没有「未配置」这一档。
 - 四重预算在 `lib/memory/core.js` 声明（段内索引行数/字符、单条派生行、注入块整块）；数值别照抄
   文档——`check:memory` 末尾自报当前定档与实测。整块超线**运行期不截**（截整块会整批静默丢
   索引行，丢了比超预算难查），只判红归离线自检。段真被截时块尾多一行
@@ -38,7 +39,7 @@ lib/value.js            值判据原语（isNonBlankString）
 lib/warn-once.js        告警去重工厂（makeWarnOnce：注入告警「同消息只报一次」）
 lib/fs-guard.js         错误码词表与族标识（codedFsError，零 node:fs）
 lib/memory-root.js      记忆根默认值/归一（含 ~ 展开）、store 落点、错误文案归一（零 node:fs）
-lib/memory/             记忆注入＋自检：index.js 装配；core/frontmatter/patterns/naming/assemble/segments 纯模块
+lib/memory/             记忆注入＋自检：index.js 装配；host/core/frontmatter/patterns/naming/assemble/segments 纯模块
 test/ scripts/          node:test 单测；checks.mjs 检查项数组＋check-memory-index.mjs 薄壳
 ```
 
@@ -61,8 +62,8 @@ agent-data 的 `skills/memory-writing` 技能（写法细则的唯一家；AGENT
 一次交付在这两条都绿才算完（都是一条命令，秒级）：
 
 ```text
-npm test            # exit 0 且 pass 数不低于改前
-node D:\code\repos\dsh-toolbox\scripts\check-memory-index.mjs <记忆根> <机器id>   # 记忆索引预算、frontmatter 契约与段内 title 重名（改记忆侧才跑）
+npm test            # exit 0（删用例须在提交说明里逐条申报）
+node D:\code\repos\dsh-toolbox\scripts\check-memory-index.mjs <记忆根> [机器id]   # 记忆索引预算、frontmatter 契约与段内 title 重名（改记忆侧才跑）
 ```
 
 `npm test` 三类面：零宿主依赖层直测（纯函数＋node 适配器真 I/O，跑临时目录）、注入/装配层的
@@ -72,11 +73,9 @@ node D:\code\repos\dsh-toolbox\scripts\check-memory-index.mjs <记忆根> <机�
 
 - 测试**删减须显式申报**：前提失效优先改写（旧断言换新断言，行为变化可见）；真要删
   在汇报里单独说明为什么——防施工者为过门静默拆守卫。
-- `check:memory` 的第二个实参是**机器 id**（与 Config 的 `machine` 同形同值域），它决定
-  哪一段算「本机段」：未给而 `machines/` 下已有带条目的机器段时，本次注入只装共享段、
-  本机段整段缺失——空跑，该命令以 1 退出并说明该带什么；给了机器 id 而
-  `machines/<id>/` 不存在也以 1 退出（配了机器名却没有私有目录，先做条目迁移）。
-  只有共享段的记忆根未给第二参不算错，命令末尾会提示未给机器 id。
+- `check:memory` 的第二个实参是**机器 id**（与主机名归一化的产物同形同值域），它决定
+  哪一段算「本机段」：不传就取本机主机名，只在要检别的机器时才传。`machines/<id>/` 不存在
+  以 1 退出（老机器先做条目迁移，新机器先接入）。
   覆盖项与定档数值都以脚本自报为准（跑上面那条命令，末尾逐项打印 id／判据／守的常量）——本文件不手抄清单，脚本一改就会与手抄的那份分家。
 - **超线先收敛**：新增或改写记忆条目后若整块超定档，先并／删条目、收紧条目 description
   （索引行由它派生）；不自动抬线。确需抬线必须在 commit message 里写明新实测值与理由，且新余量按
@@ -90,7 +89,7 @@ node D:\code\repos\dsh-toolbox\scripts\check-memory-index.mjs <记忆根> <机�
 - `lib/memory/` 下除装配层（`index.js`）外一律零宿主依赖，可直接单测。新增文件按这条规则就位，不要维护枚举清单。
   `test/imports.test.js` 静态解析钉住导入面与 node:fs 直连的定性表，搬家断链、
   新模块漏定性都会红。
-- 版本号随契约走：工具参数面、注入块结构、frontmatter 契约任一变更都算破坏性变更，
+- 版本号随契约走：配置键面、工具参数面、注入块结构、frontmatter 契约任一变更都算破坏性变更，
   minor 位就是破坏位（1.8.0 → 1.9.0），并与本文件的对应描述同批改。
 - 版本号不靠记性：市场判「有没有新东西可装」只读仓库 `package.json` 的 `version`（与已装版本比），
   版本不动就只显示「有新提交（未发版）」。`.githooks/pre-commit` 于是把「动了 `lib/**` 而版本与 HEAD

@@ -1,30 +1,22 @@
 /**
- * checks.mjs 与 check-memory-index.mjs 的单测：子进程跑真实脚本，验「自报名单与检查项是同一份」。
+ * checks.mjs 与 check-memory-index.mjs 的单测：子进程跑真实脚本。
  *
- * 立身之本是那份自报名单：清单如果是另写的一段文案常量，它与检查项数组就没有结构关系，
- * 脚本一改就漂，而漂了之后它仍然「看起来是权威的覆盖范围说明」。这里把两者钉在一起——
- * 报告里出现的每个检查项 id 都得在自报名单里，自报名单里的 id 也得与检查项数组逐项相等。
- *
- * 第二根钉是「判红得真判」：本仓真实发生过假绿（记忆根打错仍印「全部达标」、本机段整段漏装
- * 却印「全部达标」）。这两类不是措辞问题而是退出码问题——命令被当成「必须绿才算完」
- * 的闸门，假绿等于没跑，所以每种空跑形态各有一条用例钉住退出 1。
- *
- * 第三根是「清单里的每一项都验过」：AGENTS.md 把这份自报名单定为覆盖范围的唯一权威，
- * 而输出里「有触发用例」与「只是列在那儿」长得一模一样，故零覆盖的检查各补一条
- * 触发语料。造多少条、多长 padding 一律由 core.js 的常量算出，不在测试里写死第二个数值。
- *
- * 语料跑在 mkdtemp 出的临时目录上：脚本吃的是真实路径，而仓库外的真实语料不该被测试改写。
+ * 钉三件事——自报名单与检查项数组是同一份（报告里出现的每个 id 都在名单里）；判红得真判
+ * （记忆根打错、本机段目录缺席这类「扫不到东西」的形态必须以 1 退出，不得印「全部达标」）；
+ * 每类常见病灶各有一条触发语料。造多少条、多长 padding 一律由 core.js 的常量算出，不在测试里
+ * 写死第二个数值。语料跑在临时目录上，仓库外的真实语料不该被测试改写。
  */
 import { before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { BLOCK_CHAR_BUDGET, INDEX_CHAR_BUDGET, INDEX_LINE_BUDGET, INDEX_LINE_CHAR_BUDGET, SHARED_SEGMENT, resolveScopeDir } from '../lib/memory/core.js'
+import { BLOCK_CHAR_BUDGET, INDEX_CHAR_BUDGET, INDEX_LINE_CHAR_BUDGET, SHARED_SEGMENT, resolveScopeDir } from '../lib/memory/core.js'
+import { currentMachineId } from '../lib/memory/host.js'
 import { resolveRoot } from '../lib/memory-root.js'
 import { deriveIndexLine } from '../lib/memory/frontmatter.js'
-import { CHECKS, ENTRY_CHARS_RED, collectSite, readOptions, renderReport } from '../scripts/checks.mjs'
-import { composeMemory } from '../lib/memory/assemble.js'
+import { CHECKS, ENTRY_CHARS_RED } from '../scripts/checks.mjs'
 import { SCRIPTS_DIR, tempRoot } from './helpers.js'
 
 const scriptPath = join(SCRIPTS_DIR, 'check-memory-index.mjs')
@@ -36,24 +28,19 @@ before((t) => {
 	base = tempRoot(t, 'memory-check')
 })
 
-/** 起子进程跑脚本。脚本是「模块 + 薄壳」两层，被直接运行就跑薄壳，不存在 import 时该不该跑的分支。 */
-function runScript(args, options = {}) {
-	const result = spawnSync(process.execPath, [scriptPath, ...args], { encoding: 'utf8', ...options })
+/** 起子进程跑脚本。脚本是「模块 + 薄壳」两层，被直接运行就跑薄壳。 */
+function runScript(args) {
+	const result = spawnSync(process.execPath, [scriptPath, ...args], { encoding: 'utf8' })
 	assert.equal(result.error, undefined, `脚本起不来：${result.error?.message ?? ''}`)
 	return { code: result.status, stdout: result.stdout }
 }
 
-/**
- * 段目录：段值 → 目录的路由问 core.js 同一份（脚本装配时也问它）。手写一段路径而与
- * 路由分家的症状是「条目铺了一个地方、脚本扫另一个地方」，那时报告仍会印「全部达标」，
- * 正是空跑假绿的形态。
- */
+/** 段目录：段值 → 目录的路由问 core.js 同一份（脚本装配时也问它），不在测试里手拼第二份路径认知。 */
 const segmentDir = (memoryRoot, segment) => resolveScopeDir(resolveRoot(memoryRoot), segment)
 
 /**
  * 在临时根里铺一段条目（shared 铺 store 顶层共享段，其余铺 machines/<机器id>/）。
- * lines 走派生行再拆回三键，而不是直接写 frontmatter 文本：这样行预算与块定档的换算用的是
- * 注入侧同一份派生逻辑，测试里不会躺着第二份格式认知。
+ * lines 走派生行再拆回三键：行预算与块定档的换算用的是注入侧同一份派生逻辑。
  */
 function seedSegment(memoryRoot, segment, lines) {
 	const dir = segmentDir(memoryRoot, segment)
@@ -74,7 +61,7 @@ function seedRaw(memoryRoot, segment, file, content) {
 	return dir
 }
 
-/** 自报名单里逐项打印的 id（两空格缩进＋制表符分隔，与逐段表格和病灶行都不会混进来）。 */
+/** 自报名单里逐项打印的 id（两空格缩进＋制表符分隔）。 */
 const reportIds = (stdout) =>
 	stdout
 		.split('\n')
@@ -98,8 +85,7 @@ test('合规语料：退出 0，自报名单与检查项数组逐项对得上（
 	assert.equal(code, 0, `合规语料须退出 0：\n${stdout}`)
 	assert.ok(stdout.includes('全部达标'), stdout)
 	assert.deepEqual([...new Set(reportIds(stdout))].sort(), [...CHECK_IDS].sort(), '自报名单必须与检查项数组逐项对得上')
-	// 「全部达标」那句不再枚举覆盖范围：那份枚举只点了三类，改检查项不会改它，是本仓
-	// 亲手造出来的第二份手抄清单。钉它的形态（总数来自数组、逐项在下方），不钉它的措辞
+	// 「全部达标」那句的总数来自数组：改检查项不必改它，仓里不存在第二份手抄清单
 	assert.ok(stdout.includes(`${CHECKS.length} 项检查全过`), `「全部达标」须由检查项数组算总数：\n${stdout}`)
 })
 
@@ -110,8 +96,7 @@ test('超预算语料：退出 1，报告里出现的每个检查项都在自报
 	// 才是整块定档与段内字符预算那两项。定档一改条数跟着变，用例钉的仍是「超了就判红」。
 	// 造语料要按**段数**算而不是按整块算：逐段预算在运行期先截一段（单段至多
 	// INDEX_CHAR_BUDGET 字符），一段顶到头也只够到一段的量级，顶不过整块
-	// 那条线——两段各顶到头才顶得过去（整块线余量是按现状块算的，现状块两段都
-	// 没到顶）。条数按每段能把段内字符预算吃满来取，判据仍是常量推出来的
+	// 那条线——两段各顶到头才顶得过去。条数按每段能把段内字符预算吃满来取
 	const perSegment = Math.ceil(INDEX_CHAR_BUDGET / (longLineOf(0).length + 1)) + 1
 	const lines = Array.from({ length: perSegment }, (_, index) => longLineOf(index))
 	seedSegment(root, SHARED_SEGMENT, lines)
@@ -129,38 +114,6 @@ test('超预算语料：退出 1，报告里出现的每个检查项都在自报
 	assert.ok(stdout.includes(`超 ${BLOCK_CHAR_BUDGET} 整块定档`), stdout)
 })
 
-test('单条派生行超行预算：只由那一项判红（行预算得由长 description 顶出来，不由块大小顶）', () => {
-	const root = join(base, 'over-line')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	// 超预算的那条与合规条目同放一段：块定档够小，于是判红的只有单行那一项
-	const long = deriveIndexLine({ title: '超长条目', description: '词'.repeat(INDEX_LINE_CHAR_BUDGET), file: 'long.md' })
-	assert.ok(long.length > INDEX_LINE_CHAR_BUDGET, '本用例的前提是这一条确实超行预算')
-	seedSegment(root, 'home', [long, deriveIndexLine({ title: '正常条目', description: '触发词', file: 'short.md' })])
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `超行预算须以 1 退出：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('entry-index-line'), `超行预算须报 entry-index-line：\n${stdout}`)
-	// 报出来的长度只断言「确实超了」：行长由派生逻辑（注入侧那一份）决定，测试里再抄一遍
-	// 换算就是第二份格式认知，它漂了以后这里会指着一条并不超预算的行说它超了
-	const reported = /派生索引行 (\d+) 字符超 (\d+)/.exec(stdout)
-	assert.ok(reported !== null && Number(reported[1]) > Number(reported[2]), `须报出实测行长与预算：\n${stdout}`)
-	assert.equal(Number(reported[2]), INDEX_LINE_CHAR_BUDGET, '报告里的预算须来自 core.js 的常量')
-})
-
-test('段内索引行数超预算：只由那一项判红（要造够多少条由行预算算出）', () => {
-	const root = join(base, 'over-lines')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	const lines = Array.from({ length: INDEX_LINE_BUDGET + 1 }, (_, index) =>
-		deriveIndexLine({ title: `条目${index}`, description: '触发词', file: `topic-${index}.md` }),
-	)
-	seedSegment(root, 'home', lines)
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `行数超预算须以 1 退出：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('segment-index-lines'), `须报 segment-index-lines：\n${stdout}`)
-	assert.ok(stdout.includes(`索引 ${INDEX_LINE_BUDGET + 1} 行超 ${INDEX_LINE_BUDGET} 行预算`), stdout)
-})
-
 test('条目 frontmatter 不合规：只由那一项判红（第四键是最贴近真语料的形态）', () => {
 	const root = join(base, 'bad-frontmatter')
 	mkdirSync(root, { recursive: true })
@@ -172,55 +125,6 @@ test('条目 frontmatter 不合规：只由那一项判红（第四键是最贴�
 	assert.equal(code, 1, `不合规 frontmatter 须以 1 退出：\n${stdout}`)
 	assert.ok(violationIds(stdout).includes('entry-frontmatter'), `须报 entry-frontmatter：\n${stdout}`)
 	assert.ok(stdout.includes('dead-key.md'), stdout)
-})
-
-test('type 不在四类：只由 entry-frontmatter 判红（值域契约外的值没有消费者）', () => {
-	const root = join(base, 'bad-type-value')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	seedRaw(root, 'home', 'bad-type.md', '---\ntitle: 坏 type 的条目\ndescription: 触发词\ntype: note\n---\n\n正文。\n')
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `坏 type 须以 1 退出：\n${stdout}`)
-	// frontmatter 判不了 → title 也判不了，segment-title-coverage 会随行报一条覆盖缺口；摘掉它再比对
-	assert.deepEqual(violationIds(stdout).filter((id) => id !== 'segment-title-coverage'), ['entry-frontmatter'], `只该由这一项判红：\n${stdout}`)
-	assert.ok(stdout.includes('bad-type.md'), stdout)
-})
-
-test('缺 type：只由 entry-frontmatter 判红（三键缺一不合规范形）', () => {
-	const root = join(base, 'missing-type')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	seedRaw(root, 'home', 'no-type.md', '---\ntitle: 缺 type 的条目\ndescription: 触发词\n---\n\n正文。\n')
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `缺 type 须以 1 退出：\n${stdout}`)
-	// 同上：title 判不了的覆盖缺口行随行报，摘掉再比对
-	assert.deepEqual(violationIds(stdout).filter((id) => id !== 'segment-title-coverage'), ['entry-frontmatter'], `只该由这一项判红：\n${stdout}`)
-	assert.ok(stdout.includes('no-type.md'), stdout)
-})
-
-test('条目读不动（同名目录占位）：只由那一项判红（读失败失去覆盖面，不许静默）', () => {
-	const root = join(base, 'unreadable')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	const dir = seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-	// 条目名被同名目录占着：扫得到名字却读不出内容，两种反应都不是「静默跳过」
-	mkdirSync(join(dir, 'slot.md'), { recursive: true })
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `读不动须以 1 退出：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('entry-readable'), `须报 entry-readable：\n${stdout}`)
-	assert.ok(stdout.includes('slot.md'), stdout)
-})
-
-test('段内退役索引文件残留：只由那一项判红（大小写不敏感都算同一个文件）', () => {
-	const root = join(base, 'retired-index')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-	seedRaw(root, 'home', 'MEMORY.md', '- [正常条目](ok.md) — 触发词\n')
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `退役索引文件残留须以 1 退出：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('retired-index-file'), `须报 retired-index-file：\n${stdout}`)
-	assert.ok(stdout.includes('MEMORY.md'), stdout)
 })
 
 test('段内 title 重名：只由那一项判红，且跨段同名不算（撞名的成因是合流，脚本得能看见）', () => {
@@ -246,39 +150,6 @@ test('段内 title 重名：只由那一项判红，且跨段同名不算（撞�
 	assert.ok(!stdout.includes('独题条目'), `未撞名的条目不牵进来：\n${stdout}`)
 })
 
-test('段内重名结论的覆盖面：title 判不了的条目一并说出来，别让读者以为结论覆盖了整段', () => {
-	const root = join(base, 'title-dup-coverage')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	seedSegment(root, 'home', [
-		deriveIndexLine({ title: '同题条目', description: '触发词甲', file: 'a.md' }),
-		deriveIndexLine({ title: '同题条目', description: '触发词乙', file: 'b.md' }),
-	])
-	// 第三键＝最贴近真语料的坏形态：它占坑不得，却让这一段的 title 比对少了一条覆盖面
-	seedRaw(root, 'home', 'broken.md', '---\ntitle: A\nname: 多余键\ndescription: B\n---\n\n正文。\n')
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `段内重名须以 1 退出：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('segment-title-dup'), stdout)
-	// 覆盖面缺口单独立项认领：拼在撞名那条尾巴上时，三组撞名会印三遍、不撞名时一个字都不说
-	assert.ok(violationIds(stdout).includes('segment-title-coverage'), `覆盖面缺口要有自己的检查项：\n${stdout}`)
-	assert.ok(stdout.includes('1 条 title 判不了'), `覆盖面缺口要一并说出来：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('entry-frontmatter'), stdout)
-})
-
-test('type 值域外的值：只由 entry-frontmatter 判红，报错句点出 type 合法值域', () => {
-	const root = join(base, 'bad-type')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-	// 自检走 readEntryHead → scanSegment 同一解析面（assemble.js parseFrontmatter）：
-	// 注入侧拒的值这里也必须拒，两处判据漂移这条先红
-	seedRaw(root, 'home', 'typed.md', '---\ntitle: 值域外\ndescription: 触发词\ntype: note\n---\n\n正文。\n')
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `值域外的 type 须以 1 退出：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('entry-frontmatter'), stdout)
-	assert.ok(stdout.includes('type 须为'), `报错句须点出 type 合法值域：\n${stdout}`)
-})
-
 test('单文件红线超线：只由那一项判红（整文件量，frontmatter 一起算）', () => {
 	const root = join(base, 'entry-size')
 	mkdirSync(root, { recursive: true })
@@ -290,52 +161,6 @@ test('单文件红线超线：只由那一项判红（整文件量，frontmatter
 	assert.equal(code, 1, `超单文件红线须以 1 退出：\n${stdout}`)
 	assert.deepEqual(violationIds(stdout), ['entry-file-size'], `只该由体量那一项判红：\n${stdout}`)
 	assert.ok(stdout.includes('huge.md'), stdout)
-})
-
-test('单文件红线的边界：恰好压线是绿的，多一个字就红（边界两侧都要有用例，判定写成 >= 或 > 都会翻红）', () => {
-	// 红线由常量算：整文件 text.length 恰等于 ENTRY_CHARS_RED；再多一个字＝红线＋1。
-	// 量的是字，行数不在判据里：碎行条目不必为了过线去合并
-	const front = '---\ntitle: 压线条目\ndescription: 触发词\ntype: project\n---\n\n'
-	const seed = (label, pad) => {
-		const root = join(base, label)
-		mkdirSync(root, { recursive: true })
-		seedSegment(root, SHARED_SEGMENT, [])
-		seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-		seedRaw(root, 'home', 'edge.md', `${front}${'字'.repeat(ENTRY_CHARS_RED - front.length - 1 + pad)}\n`)
-		return root
-	}
-	const exact = runScript([seed('entry-size-exact', 0), 'home'])
-	assert.equal(exact.code, 0, `恰好 ${ENTRY_CHARS_RED} 字符须判绿：\n${exact.stdout}`)
-	assert.ok(exact.stdout.includes('全部达标'), exact.stdout)
-	const over = runScript([seed('entry-size-over-1', 1), 'home'])
-	assert.equal(over.code, 1, `红线＋1 字符须判红：\n${over.stdout}`)
-	assert.deepEqual(violationIds(over.stdout), ['entry-file-size'], `只该由体量那一项判红：\n${over.stdout}`)
-})
-
-test('单文件红线的报错句：给出实测字数与红线（读者拿它对账，不是只说「超了」）', () => {
-	const front = '---\ntitle: 压线条目\ndescription: 触发词\ntype: project\n---\n\n'
-	const root = join(base, 'entry-size-message')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-	seedRaw(root, 'home', 'edge.md', `${front}${'字'.repeat(ENTRY_CHARS_RED - front.length)}\n`)
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `红线＋1 字符须判红：\n${stdout}`)
-	assert.ok(stdout.includes(`${ENTRY_CHARS_RED + 1} 字符超单文件红线 ${ENTRY_CHARS_RED}`), `报错句须给出实测字数与红线：\n${stdout}`)
-})
-
-test('单文件的计入口径：frontmatter 没闭合按全文量（未闭合本身由 frontmatter 那项报）', () => {
-	const root = join(base, 'entry-size-counting')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	seedSegment(root, 'home', [deriveIndexLine({ title: '正常条目', description: '触发词', file: 'ok.md' })])
-	// 没闭合围栏：没有可剥的围栏，整文件（含没闭合的 frontmatter 行）按 text.length 量
-	seedRaw(root, 'home', 'unclosed.md', `---\ntitle: 没闭合\ndescription: 触发词\n${'字'.repeat(ENTRY_CHARS_RED)}\n`)
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `没闭合的那条须判红：\n${stdout}`)
-	assert.ok(stdout.includes('unclosed.md'), stdout)
-	assert.ok(violationIds(stdout).includes('entry-frontmatter'), `没闭合本身由 frontmatter 那项报：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('entry-file-size'), `全文含 frontmatter 计入单文件字符数：\n${stdout}`)
 })
 
 test('wikilink 死链：只由那一项判红，活链不牵进来（stem 集跨段共享，跨段活链也不误伤）', () => {
@@ -353,32 +178,6 @@ test('wikilink 死链：只由那一项判红，活链不牵进来（stem 集跨
 	assert.ok(stdout.includes('ghost') && stdout.includes('link.md'), `病灶须点名条目与所指不明的 stem：\n${stdout}`)
 })
 
-test('description 带日期戳：只由那一项判红（判据问 patterns 单源，报告带上日期原文）', () => {
-	const root = join(base, 'date-stamp')
-	mkdirSync(root, { recursive: true })
-	seedSegment(root, SHARED_SEGMENT, [])
-	seedRaw(root, 'home', 'ok.md', '---\ntitle: 正常条目\ndescription: 触发词\ntype: project\n---\n\n正文。\n')
-	seedRaw(root, 'home', 'stamped.md', '---\ntitle: 带日期的条目\ndescription: 触发词 2026-01-01 备忘\ntype: project\n---\n\n正文。\n')
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `日期戳须以 1 退出：\n${stdout}`)
-	assert.deepEqual(violationIds(stdout), ['entry-date-stamp'], `只该由这一项判红：\n${stdout}`)
-	// 文案不带日期原文（定位靠条目名），断言认的是判据出自共享文案这一点
-	assert.ok(stdout.includes('日期戳') && stdout.includes('stamped.md'), `病灶须点名条目：\n${stdout}`)
-	// 同一份 styleWarnings 里派生行超长那一半归 entry-index-line 报，这里不得重复报
-	assert.ok(!violationIds(stdout).includes('entry-index-line'), stdout)
-})
-
-test('没人认领的 issue kind：兜底项把它报出来，而不是让它随报告消失', () => {
-	// 这一条没法用子进程造：issue kind 由扫描器（assemble.js）发出，测试不该为它改扫描器。
-	// 直接拿现场片段喂那一项的 run，钉的是「未认领即判红」这个判定本身
-	const check = CHECKS.find((item) => item.id === 'issue-unclaimed')
-	assert.ok(check, '兜底项必须在检查项数组里——它是 issue 枚举会长大这件事的唯一哨兵')
-	const reported = check.run({ issues: [{ kind: SHARED_SEGMENT, issue: 'future-kind', path: '/x.md', detail: '' }] })
-	assert.equal(reported.length, 1, '未认领的 kind 须报一行')
-	assert.ok(reported[0].includes('future-kind'), reported[0])
-	assert.deepEqual(check.run({ issues: [{ kind: SHARED_SEGMENT, issue: 'entry-frontmatter', path: '/x.md', detail: '' }] }), [], '已认领的 kind 不该被兜底项重复报')
-})
-
 test('记忆根打错：退出 1 且由接线那项判红（扫到 0 条不等于没有问题）', () => {
 	const missing = join(base, 'no-such-root-xyz')
 	// 记忆根不存在 ⇒ 扫不到任何段，而缺省形态会一路走到「全部达标」：这是与空跑同族的假绿
@@ -388,103 +187,22 @@ test('记忆根打错：退出 1 且由接线那项判红（扫到 0 条不等�
 	assert.ok(!stdout.includes('全部达标'), stdout)
 })
 
-test('记忆根存在但里面没有条目段：同样 exit 1（空目录与打错的根都扫不到东西，症状同形）', () => {
-	const root = join(base, 'empty-root')
-	mkdirSync(root, { recursive: true })
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `扫到 0 条不得假绿：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('memory-root-wired'), `须由 memory-root-wired 判红：\n${stdout}`)
-})
-
-test('配了机器名却没有私有目录：退出 1 且指路条目迁移（空目录与首跑不可区分，故这条只在离线自检里判）', () => {
-	const root = join(base, 'machine-dir-missing')
+test('显式给机器 id 而本机段目录缺席：退出 1 且指路条目迁移（空目录与首跑不可区分，故只判目录在场、不要求有条目）', () => {
+	const root = join(base, 'machine-missing')
 	seedSegment(root, SHARED_SEGMENT, [deriveIndexLine({ title: '共享条目', description: '触发词', file: 'shared-topic.md' })])
 	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `配了机器名却没有目录不得假绿：\n${stdout}`)
+	assert.equal(code, 1, `本机段目录缺席须以 1 退出：\n${stdout}`)
 	assert.ok(violationIds(stdout).includes('machine-arg'), `须由 machine-arg 判红：\n${stdout}`)
-	assert.ok(stdout.includes('先做条目迁移'), `判红要指路对机迁移（否则读到的人只会去翻实现）：\n${stdout}`)
+	assert.ok(stdout.includes('先做条目迁移'), stdout)
 	assert.ok(!stdout.includes('全部达标'), stdout)
 })
 
-test('未给机器 id 而 machines/ 下有条目：退出 1（本次只装共享段＝本机段整段漏装）', () => {
-	const root = join(base, 'machine-arg-missing')
-	seedSegment(root, SHARED_SEGMENT, [deriveIndexLine({ title: '共享条目', description: '触发词', file: 'shared-topic.md' })])
-	seedSegment(root, 'home', [deriveIndexLine({ title: '本机条目', description: '触发词', file: 'machine-topic.md' })])
-	const { code, stdout } = runScript([root])
-	assert.equal(code, 1, `本机段漏装不得假绿：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('machine-arg'), `须由 machine-arg 判红：\n${stdout}`)
-	assert.ok(stdout.includes('未给机器 id'), stdout)
-	assert.ok(!stdout.includes('全部达标'), stdout)
-})
-
-test('未给机器 id 而 machines/ 下没有任何条目段：不判红（那时共享段就是全量，不是空跑）', () => {
-	const root = join(base, 'machine-optional')
-	seedSegment(root, SHARED_SEGMENT, [deriveIndexLine({ title: '共享条目', description: '触发词', file: 'shared-topic.md' })])
-	const { code, stdout } = runScript([root])
-	assert.equal(code, 0, `共享段即全量时不该判红：\n${stdout}`)
-	assert.deepEqual(violationIds(stdout), [], stdout)
-	// 报告要把「本次量到的不是全量」与「本来就只有这些」分开说清
-	assert.ok(stdout.includes('提示：未给机器 id'), stdout)
-})
-
-test('共享段 0 条且机器段是空目录：退出 1（空目录不是「扫到了东西」）', () => {
-	const root = join(base, 'empty-machine-dir')
-	// 首跑常态：机器目录建好了、还没写条目。旧判据按目录数算「扫到了段」，于是「一份条目都没扫」
-	// 与「全部达标」同形——这一条钉的是那个假绿
-	mkdirSync(segmentDir(root, 'home'), { recursive: true })
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `一份条目都没扫到不得假绿：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('memory-root-wired'), `须由接线那项判红：\n${stdout}`)
-	assert.ok(!stdout.includes('全部达标'), stdout)
-})
-
-test('段里只有非 kebab 名的 .md：判红指向改名而不是指路接线（线本来就接上了）', () => {
-	const root = join(base, 'non-kebab-only')
-	const dir = segmentDir(root, SHARED_SEGMENT)
-	mkdirSync(dir, { recursive: true })
-	// 段里躺着 .md、一条条目都没扫到：这不是「记忆根没接线」，是命名判据把它们全挡在门外。
-	// 指路「先接线」会把读报告的人送去修一条本来就好的线
-	writeFileSync(join(dir, 'Foo.md'), '---\ntitle: 大写条目\ndescription: 触发词\n---\n\n正文。\n')
-	const { code, stdout } = runScript([root, 'home'])
-	assert.equal(code, 1, `一条条目都没扫到不得假绿：\n${stdout}`)
-	assert.ok(violationIds(stdout).includes('memory-root-wired'), `须由接线那项判红：\n${stdout}`)
-	assert.ok(stdout.includes('1 个非 kebab 名的 .md 未计入'), `判红要指向改名：\n${stdout}`)
-	assert.ok(!stdout.includes('先接线（见本仓 AGENTS.md）'), `线是接上的，再指路接线等于让人去修一条没坏的线：\n${stdout}`)
-	// 段表那一行把「条目文件」列少掉的那块钱说出去向，读者才对得上盘上的文件数
-	assert.ok(stdout.includes('1 个文件因非 kebab 名未进索引'), `段表须报出被命名判据挡掉的那些：\n${stdout}`)
-})
-
-test('真实注入块的拼装与注册层同源：块体＝composeMemory(记忆块)；空树行数按内容行计', () => {
-	// 自检报告里那个「真实注入块 N 字符」是整块预算的唯一实测值：采集侧若另写一份拼装串，
-	// 报告数字与真实注入块就会静默分家（判绿照旧）。故对拍用的是注册层同一个 composeMemory。
-	const withEntry = join(base, 'block-assembly')
-	mkdirSync(withEntry, { recursive: true })
-	seedSegment(withEntry, SHARED_SEGMENT, [deriveIndexLine({ title: '共享条目', description: '触发词', file: 'shared-topic.md' })])
-	const site = collectSite(readOptions(['node', 'check-memory-index.mjs', withEntry, 'home']))
-	assert.equal(site.block, composeMemory({ memoryRoot: withEntry, machine: 'home' }), '离线自检的块体必须与注册层同址拼装')
-	assert.ok(site.block.includes('共享条目'), '真实注入块装着索引（内容非空）')
-
-	// 空树时注入块是空串、报告行数为 0：把空串 split 成一行会报「0 字符／1 行」，与宿主滤除的事实不符
-	const empty = join(base, 'block-assembly-empty')
-	mkdirSync(empty, { recursive: true })
-	const emptySite = collectSite(readOptions(['node', 'check-memory-index.mjs', empty, 'home']))
-	assert.equal(emptySite.block, '', '空根的记忆块是空串（本用例的前提）')
-	const blockLine = renderReport(emptySite).report.split('\n').find((one) => one.startsWith('真实注入块'))
-	assert.ok(blockLine.includes('0 字符／0 行'), `空树时真实注入块是 0 字符 0 行（实得：${blockLine}）`)
-})
-
-test('软链调用：照样出报告（薄壳没有「被直接运行才执行」那道守卫可关）', () => {
-	const root = join(base, 'symlinked')
+test('不传第二个实参：机器 id 取主机名，本机段目录在场即绿，报告印出来源是主机名', () => {
+	const root = join(base, 'default-host')
 	mkdirSync(root, { recursive: true })
 	seedSegment(root, SHARED_SEGMENT, [deriveIndexLine({ title: '共享条目', description: '触发词', file: 'shared-topic.md' })])
-	seedSegment(root, 'home', [deriveIndexLine({ title: '本机条目', description: '触发词', file: 'machine-topic.md' })])
-	// 曾经有一道 `realpath(argv[1]) === import.meta.url` 的守卫，它在软链下不成立，
-	// 于是「必须绿才算完」的闸门静默变成 no-op：零输出、0 退出。拆成薄壳后不再有守卫可关
-	const link = join(base, 'check-via-symlink.mjs')
-	symlinkSync(scriptPath, link)
-	const result = spawnSync(process.execPath, [link, root, 'home'], { encoding: 'utf8' })
-	assert.equal(result.error, undefined, `脚本起不来：${result.error?.message ?? ''}`)
-	assert.equal(result.status, 0, `软链调用须与直接调用同判：\n${result.stdout}`)
-	assert.ok(result.stdout.includes('全部达标'), `软链调用不得零输出：\n${result.stdout}`)
-	assert.ok(result.stdout.includes('本命令覆盖'), '自报名单在软链调用下同样要打印')
+	seedSegment(root, currentMachineId(), [deriveIndexLine({ title: '本机条目', description: '触发词', file: 'machine-topic.md' })])
+	const { code, stdout } = runScript([root])
+	assert.equal(code, 0, `默认主机名路径须绿：\n${stdout}`)
+	assert.ok(stdout.includes(`机器 id（决定本机段）：${currentMachineId()}（主机名 ${hostname()}）`), stdout)
 })

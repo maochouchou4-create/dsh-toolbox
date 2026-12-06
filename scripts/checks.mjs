@@ -15,6 +15,7 @@
  * import 本文件拿 CHECKS，不必起子进程才能验一份清单。
  */
 import process from 'node:process'
+import { hostname } from 'node:os'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { composeMemory, ignoredEntryFiles, readEntryHead, scanSegment } from '../lib/memory/assemble.js'
@@ -28,6 +29,7 @@ import {
 	assertMachineId,
 	resolveScopeDir,
 } from '../lib/memory/core.js'
+import { currentMachineId } from '../lib/memory/host.js'
 import { DEFAULT_MEMORY_ROOT, describeError, resolveRoot } from '../lib/memory-root.js'
 import { FRONTMATTER_KEYS } from '../lib/memory/frontmatter.js'
 import { RESERVED_STEMS, RETIRED_INDEX_NAME, isEntryName, isRetiredIndexFile } from '../lib/memory/naming.js'
@@ -50,27 +52,26 @@ export const ENTRY_CHARS_RED = 2000
 /**
  * 取参与否收在参数对象里：薄壳与单测从这里拿「给了什么」，不从 process.argv 现场解析。
  *
- * 两参＝记忆根与机器 id（决定注入装本机段的是机器身份，不再是工作区 cwd——归属不再与
- * 工作目录相关）。argv[3] 就是机器 id：它同时也是 `machines/<id>/` 的目录名，故与插件
- * config.machine 同形、同值域。
+ * 两参＝记忆根与机器 id（决定注入装本机段的是机器身份，不再是工作区 cwd）。argv[3] 就是
+ * 机器 id：它同时也是 `machines/<id>/` 的目录名，与主机名归一化的产物同形、同值域；不给就
+ * 取本机主机名（lib/memory/host.js，与插件装配同一份算法）——脚本默认检的就是这台机。
  *
- * 「给了」问 lib/value.js 那份共用判据——本文件要与插件 Config 的回退判同一件事，
- * 两者各抄一份时「算不算给了」就在脚本与插件之间分叉。判的是解析后的值而不是数位置参数
- * 个数：空串与纯空白经 `||` 回落后与缺参同形，可它们仍是调用方**写下来**的形参，判据必须
- * 看得见这件事——`node scripts/check-memory-index.mjs "" ""` 收了两个空串，脚本却拿默认根
- * 与空机器名去算，然后印「全部达标」，那是「检查没跑」却报成功。
+ * 「给了」问 lib/value.js 那份共用判据。判的是解析后的值而不是数位置参数个数：空串与纯空白
+ * 经 `||` 回落后与缺参同形，可它们仍是调用方**写下来**的形参，判据必须看得见这件事——
+ * `node scripts/check-memory-index.mjs "" ""` 收了两个空串，脚本却拿默认根去算，然后印
+ * 「全部达标」，那是「检查没跑」却报成功。记忆根只认实参与缺省值、不读环境变量，与插件
+ * Config 同口径（lib 里没有 env 读取）。
  */
-export function readOptions(argv = process.argv, env = process.env) {
+export function readOptions(argv = process.argv) {
 	// 实参双形都收：记忆根（store＝<根>/memory）或记忆目录本身（…/memory，root 取其父目录）。
 	// 注入块头句给人看的基目录就是记忆目录，照抄那条路径是最自然的用法，不该换来「路径叠成
 	// memory/memory」的假红；归一只在脚本入口做，resolveRoot 本身保持单形（消费方只有离线自检
-	// 这一处——它算出的根必须与注入侧同口径，否则检的不是注入装进去的那一份）。环境变量与缺省值保持纯根语义——名字就叫 ROOT。
+	// 这一处——它算出的根必须与注入侧同口径，否则检的不是注入装进去的那一份）。
 	const given = argv[2]
-	const memoryRoot = (isNonBlankString(given) && basename(given) === 'memory' ? dirname(given) : given) || env.DSH_MEMORY_ROOT || DEFAULT_MEMORY_ROOT
-	const machine = argv[3] || ''
+	const memoryRoot = (isNonBlankString(given) && basename(given) === 'memory' ? dirname(given) : given) || DEFAULT_MEMORY_ROOT
 	return {
 		memoryRoot,
-		machine,
+		machine: isNonBlankString(argv[3]) ? argv[3] : currentMachineId(),
 		rootGiven: isNonBlankString(argv[2]),
 		machineGiven: isNonBlankString(argv[3]),
 	}
@@ -159,31 +160,29 @@ export function collectSite({ memoryRoot, machine, rootGiven, machineGiven }) {
 			entries.push({ kind, path, name, chars: text.length, deadLinks })
 		}
 	}
-	// 机器 id 不合规（与 config.machine 同值域）在这里就拦：它是路径的一段，放过去会让
-	// 后面每一次 resolveScopeDir 都抛，而机器名写错该报的是「这个名字不合规」而不是崩溃。
-	// 不合规时后面一律按「没给机器身份」装配：否则 composeMemory 会在这句话之后当场抛，
-	// 报告一个字都印不出来——那正是一个「写错参数就零输出」的假绿形态
+	// 机器 id 不合规（第二个实参是手打的）在这里就拦：它是路径的一段，放过去会让后面每一次
+	// resolveScopeDir 都抛，而机器名写错该报的是「这个名字不合规」而不是崩溃。不合规时后面
+	// 一律不装配注入块：composeMemory 恒校验机器身份，传空串会在这句话之后当场抛，报告一个字
+	// 都印不出来——那正是一个「写错参数就零输出」的假绿形态
 	let machineDir = ''
 	let machineDirExists = false
 	let machineValid = false
-	if (isNonBlankString(machine)) {
-		try {
-			// 机器身份先过 assertMachineId 而不是借 resolveScopeDir 顺带校验：后者收的是段值域，
-			// 会把保留字 shared 放行成机器名——本机段与共享段落进同一个目录，注入块里同一段
-			// 内容出现两遍、对机段整段漏装，而报告照样印「全部达标」
-			assertMachineId(machine)
-			machineDir = resolveScopeDir(root, machine)
-			machineDirExists = existsSync(machineDir)
-			machineValid = true
-		} catch (error) {
-			machineDir = join(root.store, MACHINES_DIR, machine)
-			record('机器身份')('bad-machine', machine, describeError(error))
-		}
+	try {
+		// 机器身份先过 assertMachineId 而不是借 resolveScopeDir 顺带校验：后者收的是段值域，
+		// 会把保留字 shared 放行成机器名——本机段与共享段落进同一个目录，注入块里同一段
+		// 内容出现两遍、对机段整段漏装，而报告照样印「全部达标」
+		assertMachineId(machine)
+		machineDir = resolveScopeDir(root, machine)
+		machineDirExists = existsSync(machineDir)
+		machineValid = true
+	} catch (error) {
+		machineDir = join(root.store, MACHINES_DIR, machine)
+		record('机器身份')('bad-machine', machine, describeError(error))
 	}
 	// 注入块只取块体：装配侧的诊断回调刻意不接——装配侧那一路是自扫的子集——自扫经
 	// listSegmentDirs 覆盖各机器段，装配侧只扫 store 顶层与本机段；接上只会一事两行；
 	// 块却照样算出来、照样被判达标
-	const block = composeMemory({ memoryRoot, machine: machineValid ? machine : '' })
+	const block = machineValid ? composeMemory({ memoryRoot, machine }) : ''
 	return {
 		root,
 		memoryRoot,
@@ -339,24 +338,18 @@ export const CHECKS = [
 	},
 	{
 		id: 'machine-arg',
-		label: '机器身份在场（空跑不假绿：未给机器 id 而 machines/ 下有条目即判红；给了却没有那个目录也判红）',
-		guard: '机器 id 实参非空白且 machines/<id>/ 在场；或未给机器 id 时 machines/ 下没有任何有条目的目录',
+		label: '本机段目录在场（machines/<id>/ 缺席即判红；id 缺省取主机名）',
+		guard: '机器 id 合法且 machines/<id>/ 在场',
 		claims: ['bad-machine'],
 		run: (site) => {
 			const issues = site.issues
 				.filter((item) => item.issue === 'bad-machine')
 				.map((item) => `机器 id「${item.path}」不合规——${item.detail}`)
-			// 配了机器名而目录缺席＝那台机器的条目还没迁进来（头扫描判不了这一条：空目录与
-			// 首跑不可区分；而离线自检跑在迁移之后，语境明确，缺席就是迁移没做）。
+			// 目录缺席＝那台机器的条目还没迁进来（头扫描判不了这一条：空目录与首跑不可区分；
+			// 而离线自检跑在迁移之后，语境明确，缺席就是迁移没做）。
 			// 名字不合规那一格由上面的 bad-machine 认领：那时「目录缺席」是同义的第二种说法
-			if (site.machineGiven && site.machineValid && !site.machineDirExists) {
-				issues.push(`配了机器名 ${site.machine} 却没有私有目录 ${site.machineDir}——先做条目迁移（见 memory「两机接线与新机接入」（two-machine-wiring））`)
-			}
-			// 未给机器 id 而 machines/ 下有条目：本次装配只装共享段，本机段整段缺失，
-			// 照印「全部达标」就是空跑假绿
-			const withEntries = site.segments.filter((segment) => segment.kind !== SHARED_SEGMENT && segment.entryFiles > 0)
-			if (!site.machineGiven && withEntries.length > 0) {
-				issues.push(`未给机器 id 参数：machines/ 下有 ${withEntries.length} 个有条目的机器段（${withEntries.map((segment) => segment.kind).join('、')}），本次注入只装共享段、本机段整段缺失——空跑。要真检某台机器请带上 <记忆根> <机器id>`)
+			if (site.machineValid && !site.machineDirExists) {
+				issues.push(`本机段目录 ${site.machineDir} 不存在——老机器先做条目迁移（git mv），新机器先接入（见 memory「两机接线与新机接入」（two-machine-wiring））`)
 			}
 			return issues
 		},
@@ -394,7 +387,7 @@ export function renderReport(site) {
 	// 记忆根取自哪个来源要印出来：空串回落成默认根时，那不是调用方要检的那个语料，
 	// 而报告里的一切数字都是相对它量的
 	push(`记忆根来源：${site.rootGiven ? '本次实参' : '默认值（未显式给出）'}`)
-	push(`机器 id（决定本机段）：${site.machineGiven ? site.machine : '（未给）'}`)
+	push(`机器 id（决定本机段）：${site.machine}（${site.machineGiven ? '实参' : `主机名 ${hostname()}`}）`)
 	if (site.stemsDegraded) push('⚠ 死链判定降级：全库 stem 集读不动，保留名集兜底——死链可能漏报，其余检查照跑')
 	push()
 	push('段\t条目文件\t派生行\t索引字符\t最长行\t超单行预算')
@@ -405,17 +398,10 @@ export function renderReport(site) {
 		// 这一句是报告文本，不进 CHECKS——「不算条目」不是「待修错误」，判红就是给读者一个不存在的待办
 		if (segment.ignored.length > 0) push(`${segment.kind}：${segment.ignored.length} 个文件因非 kebab 名未进索引——${segment.ignored.join('、')}`)
 	}
-	// 未给机器 id 时这一栏只数到共享段：说清是「本次装配本就如此」还是「机器名给错了」，
-	// 否则报告里的字符数会被当成全量而误判
 	push()
 	// 行数按内容行计：空树时块为空串，行数是 0 而不是 split 出来的那一行
 	const blockLines = site.block === '' ? 0 : site.block.trimEnd().split('\n').length
-	push(`真实注入块（机器 ${site.machineGiven ? site.machine : '未给'}）：${site.block.length} 字符／${blockLines} 行（索引）`)
-	if (!site.machineGiven) {
-		// 「只有共享段」在没给机器 id 时是预期形态，但注入块本身也少了本机段与尾行——
-		// 这句话是把「本次量到的不是全量」说清楚，判红的那一项另说
-		push('提示：未给机器 id，本次装配只有共享段（本机段与尾行均不含本机）')
-	}
+	push(`真实注入块（机器 ${site.machine}）：${site.block.length} 字符／${blockLines} 行（索引）`)
 	push(
 		`预算：段内索引 ${INDEX_LINE_BUDGET} 行／${INDEX_CHAR_BUDGET} 字符（逐段），派生行 ${INDEX_LINE_CHAR_BUDGET} 字符，整块 ${BLOCK_CHAR_BUDGET} 字符；防膨胀线：单文件红线 ${ENTRY_CHARS_RED} 字`,
 	)
