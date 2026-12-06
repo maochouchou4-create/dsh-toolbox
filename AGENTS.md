@@ -52,7 +52,7 @@ test/ scripts/          node:test 单测；checks.mjs 检查项数组＋check-me
 契约散在多处，**改一处必须同改其余处**：注入装配面 `lib/memory/assemble.js`（注入块装配）与
 `lib/memory/index.js`（注册与描述词）、判定与派生 `lib/memory/naming.js`（条目名与保留名判定）与
 `lib/memory/frontmatter.js`（frontmatter 契约与索引行派生）、跨仓的书写规范
-agent-data 的 `skills/memory-writing` 技能（写法细则的唯一家；AGENTS.md「记忆书写」节只留加载指针，
+agent-data 的 `.agents/skills/memory-writing` 技能（写法细则的唯一家；AGENTS.md「记忆书写」节只留加载指针，
 细则不随索引注入）。规范与实现不同步＝条目按旧格式写进来、`check:memory` 判红或漏判；改判定
 常量（单文件红线等）时同步 `scripts/checks.mjs` 的 guard 文案与镜像测试，数字不在
 两处各抄一份。
