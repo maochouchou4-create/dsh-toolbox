@@ -1,0 +1,4 @@
+# 本仓的 peer（@deepseek-ai/schemastery）由宿主在运行期提供，不装进本仓：pnpm 缺省会把缺的 peer
+# 自动装成依赖，装进来就是与宿主各持一份的第二副本。项目级 pnpm 设置写在这里（与 profile 同形）；
+# 写在 .npmrc 里实测不生效。
+autoInstallPeers: false

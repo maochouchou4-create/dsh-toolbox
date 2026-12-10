@@ -1,0 +1,2 @@
+# 脚本的依赖装在本仓（devDependencies，锁文件入库），装出来的目录不进 git。
+node_modules/

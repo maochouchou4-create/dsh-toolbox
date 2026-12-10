@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { INDEX_CHAR_BUDGET, INDEX_LINE_BUDGET, applyIndexBudget } from '../lib/memory/core.js'
-import { DEFAULT_MEMORY_ROOT, memoryRootFromArg, resolveRoot } from '../lib/memory-root.js'
+import { DEFAULT_MEMORY_ROOT, expandHomePath, memoryRootFromArg, resolveRoot } from '../lib/memory-root.js'
 import { HEAD_CHUNK_BYTES, composeMemory } from '../lib/memory/assemble.js'
 import { isEntryName } from '../lib/memory/naming.js'
 import { entry, memoryTree, tempRoot } from './helpers.js'
@@ -37,9 +37,21 @@ test('resolveRoot：缺省兜底与绝对化一步做完，对已绝对化的入
 	assert.deepEqual(resolveRoot(resolveRoot('./memory').root), resolveRoot('./memory'), '对已绝对化的入参幂等')
 	const 绝对根 = resolve('abs-memory-root')
 	assert.equal(resolveRoot(绝对根).root, 绝对根, '绝对根原样透传')
-	// 这格钉的是「空串不许静默变成进程 cwd」：expandHome 对空串原样透传，而 resolve('') 返回
+	// 这格钉的是「空串不许静默变成进程 cwd」：expandHomePath 对空串原样透传，而 resolve('') 返回
 	// cwd——归一链路一旦漏掉兜底，记忆根就悄悄变成当前工作目录，读写当场分家且不报错
 	assert.notEqual(resolveRoot('').root, process.cwd(), '空串必须取默认根而不是进程 cwd')
+})
+
+test('expandHomePath：`~`、`~/`、`~\\` 三种写法都展开成家目录（与启动器同一口径），其余原样透传', () => {
+	assert.equal(expandHomePath('~'), homedir())
+	assert.equal(expandHomePath('~/.dsh'), join(homedir(), '.dsh'))
+	// Windows 写法不展开不报错、只是走偏：resolve 会把 `~\x` 解析成当前目录下名为 ~ 的子目录
+	assert.equal(expandHomePath('~\\.dsh'), join(homedir(), '.dsh'))
+	assert.equal(expandHomePath('D:\\code'), 'D:\\code', '不以 ~ 开头的原样')
+	// `~~` 是个普通名字，不是家目录
+	assert.equal(expandHomePath('~~/x'), '~~/x')
+	assert.equal(expandHomePath(''), '', '空串原样透传，兜底归调用方')
+	assert.equal(expandHomePath(undefined), undefined)
 })
 
 test('memoryRootFromArg：记忆根与记忆目录两种写法都收（尾部分隔符不碍事），空值回落默认根', () => {

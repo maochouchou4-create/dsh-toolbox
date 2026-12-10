@@ -1,6 +1,6 @@
 {
 	"name": "dsh-toolbox",
-	"version": "2.7.1",
+	"version": "2.7.2",
 	"description": "DSH 个人工具箱：memory 记忆索引注入。",
 	"license": "MIT",
 	"type": "module",
@@ -48,5 +48,8 @@
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/maochouchou4-create/dsh-toolbox.git"
+	},
+	"devDependencies": {
+		"exceljs": "^4.4.0"
 	}
 }
