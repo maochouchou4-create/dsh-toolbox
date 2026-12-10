@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { INDEX_CHAR_BUDGET, INDEX_LINE_BUDGET, applyIndexBudget } from '../lib/memory/core.js'
-import { DEFAULT_MEMORY_ROOT, resolveRoot } from '../lib/memory-root.js'
+import { DEFAULT_MEMORY_ROOT, memoryRootFromArg, resolveRoot } from '../lib/memory-root.js'
 import { HEAD_CHUNK_BYTES, composeMemory } from '../lib/memory/assemble.js'
 import { isEntryName } from '../lib/memory/naming.js'
 import { entry, memoryTree, tempRoot } from './helpers.js'
@@ -40,6 +40,18 @@ test('resolveRoot：缺省兜底与绝对化一步做完，对已绝对化的入
 	// 这格钉的是「空串不许静默变成进程 cwd」：expandHome 对空串原样透传，而 resolve('') 返回
 	// cwd——归一链路一旦漏掉兜底，记忆根就悄悄变成当前工作目录，读写当场分家且不报错
 	assert.notEqual(resolveRoot('').root, process.cwd(), '空串必须取默认根而不是进程 cwd')
+})
+
+test('memoryRootFromArg：记忆根与记忆目录两种写法都收（尾部分隔符不碍事），空值回落默认根', () => {
+	assert.equal(memoryRootFromArg('D:\\code'), 'D:\\code', '记忆根原样')
+	assert.equal(memoryRootFromArg('D:\\code\\memory'), 'D:\\code', '给记忆目录时根取其父目录（注入块头句的基目录就是记忆目录，照抄也收）')
+	// 带尾部分隔符时 basename 仍是 memory、dirname 却还是 `…\memory`：不先去掉就会把记忆目录当成根，store 叠成 memory/memory
+	assert.equal(memoryRootFromArg('D:\\code\\memory\\'), 'D:\\code')
+	assert.equal(memoryRootFromArg('/srv/agent-data/memory/'), '/srv/agent-data')
+	// 空值与缺参同形，但它是调用方写下来的实参：一律回落默认根，不 resolve 成进程 cwd
+	for (const blank of [undefined, null, '', '   ', 42]) {
+		assert.equal(memoryRootFromArg(blank), DEFAULT_MEMORY_ROOT, `${JSON.stringify(blank)} 应当作没给`)
+	}
 })
 
 test('isEntryName：规范形＝小写 kebab 且非保留名，两侧条件缺一都算不得条目', () => {

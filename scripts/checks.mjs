@@ -17,7 +17,7 @@
 import process from 'node:process'
 import { hostname } from 'node:os'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { composeMemory, ignoredEntryFiles, readEntryHead, scanSegment } from '../lib/memory/assemble.js'
 import {
 	BLOCK_CHAR_BUDGET,
@@ -30,7 +30,7 @@ import {
 	resolveScopeDir,
 } from '../lib/memory/core.js'
 import { currentMachineId } from '../lib/memory/host.js'
-import { DEFAULT_MEMORY_ROOT, describeError, resolveRoot } from '../lib/memory-root.js'
+import { describeError, memoryRootFromArg, resolveRoot } from '../lib/memory-root.js'
 import { FRONTMATTER_KEYS } from '../lib/memory/frontmatter.js'
 import { RESERVED_STEMS, RETIRED_INDEX_NAME, isEntryName, isRetiredIndexFile } from '../lib/memory/naming.js'
 import { knownStems, listSegmentDirs } from '../lib/memory/segments.js'
@@ -61,14 +61,12 @@ export const ENTRY_CHARS_RED = 2000
  * `node scripts/check-memory-index.mjs "" ""` 收了两个空串，脚本却拿默认根去算，然后印
  * 「全部达标」，那是「检查没跑」却报成功。记忆根只认实参与缺省值、不读环境变量，与插件
  * Config 同口径（lib 里没有 env 读取）。
+ *
+ * 记忆根实参的双形归一（记忆根或记忆目录本身都收）问 lib/memory-root.js 的
+ * memoryRootFromArg——记忆读取闲置清单脚本的实参走的是同一份。
  */
 export function readOptions(argv = process.argv) {
-	// 实参双形都收：记忆根（store＝<根>/memory）或记忆目录本身（…/memory，root 取其父目录）。
-	// 注入块头句给人看的基目录就是记忆目录，照抄那条路径是最自然的用法，不该换来「路径叠成
-	// memory/memory」的假红；归一只在脚本入口做，resolveRoot 本身保持单形（消费方只有离线自检
-	// 这一处——它算出的根必须与注入侧同口径，否则检的不是注入装进去的那一份）。
-	const given = argv[2]
-	const memoryRoot = (isNonBlankString(given) && basename(given) === 'memory' ? dirname(given) : given) || DEFAULT_MEMORY_ROOT
+	const memoryRoot = memoryRootFromArg(argv[2])
 	return {
 		memoryRoot,
 		machine: isNonBlankString(argv[3]) ? argv[3] : currentMachineId(),
